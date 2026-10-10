@@ -1,0 +1,14 @@
+# IDE & Editors
+.idea/
+.vscode/
+
+# MATLAB temporary and autosave files
+*.asv
+*.m~
+*.mat
+*.log
+data/
+
+# OS generated files
+.DS_Store
+Thumbs.db

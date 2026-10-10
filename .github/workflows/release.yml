@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package Release Assets
+        id: package
+        run: |
+          VERSION="${GITHUB_REF_NAME:-v1.5.1}"
+          ZIP_NAME="Pupilio-Matlab-${VERSION}.zip"
+          echo "Packaging ${ZIP_NAME}..."
+          zip -r "${ZIP_NAME}" pupilio pupilio_example pupilio_unitest readme.md LICENSE
+          echo "zip_name=${ZIP_NAME}" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Release ${{ github.ref_name }}
+          files: |
+            ${{ steps.package.outputs.zip_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
