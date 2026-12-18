@@ -1,4 +1,4 @@
-interpretStatus% Copyright (c) 2025 Hangzhou DeepGaze Science & Technology Ltd.
+% Copyright (c) 2025 Hangzhou DeepGaze Science & Technology Ltd.
 % All rights reserved.
 %
 % PROPRIETARY SOFTWARE LICENSE
@@ -38,18 +38,31 @@ interpretStatus% Copyright (c) 2025 Hangzhou DeepGaze Science & Technology Ltd.
 % --------------------------------------------------------------------------
 
 
-function interpretStatus(code)
-    % INTERPRETSTATUS Provides human-readable status explanations
-    switch code
+function msg = interpretStatus(code)
+    % INTERPRETSTATUS Provide human-readable explanations for PupilioReturn codes
+    codeInt = int32(code);
+    switch codeInt
         case 0
-            % Success - already handled
-        case -1
-            disp('Error: Library not initialized');
-        case -2
-            disp('Error: Sampling already in progress');
-        case -3
-            disp('Error: Hardware connection lost');
+            msg = 'Success (PUPILIO_ET_SUCCESS)';
+        case 1
+            msg = 'Calibration in progress: continue fixating current point (PUPILIO_ET_CALI_CONTINUE)';
+        case 2
+            msg = 'Calibration point complete: advance to next point (PUPILIO_ET_CALI_NEXT_POINT)';
+        case 3
+            msg = 'Error: Invalid file or directory path (PUPILIO_ET_INVALID_PATH)';
+        case 4
+            msg = 'Error: Invalid parameter (PUPILIO_ET_INVALID_PARAM)';
+        case 8
+            msg = 'Notice: State or mode already set (PUPILIO_ET_ALREADY_SET)';
+        case 9
+            msg = 'Error: Operation failed (PUPILIO_ET_FAILED)';
+        case 10
+            msg = 'Error: Unhandled exception in native library (PUPILIO_ET_EXCEPTION)';
         otherwise
-            disp(['Unknown status code: ' num2str(code)]);
+            msg = sprintf('Unknown status code: %d', codeInt);
+    end
+
+    if nargout == 0 && codeInt ~= 0
+        disp(msg);
     end
 end

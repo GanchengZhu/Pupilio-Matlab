@@ -32,7 +32,7 @@ end
 %% create_session, start/stop sampling
 if sampling_test==1
     fprintf('---------------------\n');
-    fprintf('tracker configuration\n');
+    fprintf('create_session, start/stop sampling\n');
     unitestStartStopRecording(10);
 end
 
@@ -53,9 +53,9 @@ end
 %% Calibration
 if calibration_test==1
     fprintf('---------------------\n');
-    fprintf('facePreviewerInit, facePreviewerStart, facePreviewerStop\n');
+    fprintf('Calibration and gaze recording\n');
     for i = 1:1
-    unitestCalibration(10); % calibrate the tracker and record 10 seconds
+        unitestCalibration(10); % calibrate the tracker and record 10 seconds
     end
 end
 

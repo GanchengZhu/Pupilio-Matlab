@@ -1,19 +1,33 @@
 function [success] = setCameraParam(trackerHandler, cameraParam)
+%SETCAMERAPARAM Deprecated wrapper for pupil_io_set_camera_param.
+%   Note: pupil_io_set_camera_param is no longer exported by PupilioET.dll.
+%   This function checks symbol availability and returns false cleanly if unavailable.
+
     success = false;
-    if nargin < 2 || ~isfield(trackerHandler, 'libName')
-        error('Invalid or uninitialized tracker handle');
+    if nargin < 2 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName')
+        error('setCameraParam:invalidInput', 'Valid tracker handle and cameraParam are required.');
     end
     
-    LIB_NAME = trackerHandler.libName;
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        warning('setCameraParam:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
+        return;
+    end
+
+    if ~any(strcmp(libfunctions(LIB_NAME), 'pupil_io_set_camera_param'))
+        warning('setCameraParam:unsupported', ...
+            'pupil_io_set_camera_param is deprecated and not exported by %s.', LIB_NAME);
+        return;
+    end
+
     SUCCESS_CODE = 0;
-    
     try
         paramPtr = libpointer('singlePtr', single(cameraParam));
         status = calllib(LIB_NAME, 'pupil_io_set_camera_param', paramPtr);
+        clear paramPtr;
         if status == SUCCESS_CODE
             success = true;
         end
-        clear paramPtr;
     catch ME
         fprintf('Set camera param error: %s\n', ME.message);
     end

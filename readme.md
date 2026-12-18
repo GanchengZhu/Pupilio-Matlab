@@ -18,9 +18,9 @@
 [Pupil.IO](https://www.deep-gaze.com/) is a high-speed, high-precision eye-tracking system featuring an all-in-one (AIO) plug-and-play design that is ideal for both scientific research and clinical applications. With minimal setup (just power on and start tracking), it delivers lab-grade accuracy in a compact, user-friendly form factor.
 
 - **Precision Tracking**: Capture high-frequency eye movement and pupil dynamics with lab-grade accuracy.
-- **Seamless Compatibility**: Native integration with PsychoPy, PyGame, and other Python experimental platforms.
-- **Multi-Modal Synchronization**: Native support for LabStreamingLayer (LSL) to synchronize gaze, pupil dynamics, and event markers with EEG, fNIRS, and EMG via LabRecorder.
-- **Intuitive Workflow**: Simplified calibration, validation, and recording with minimal setup.
+- **Seamless Psychtoolbox Compatibility**: Native MATLAB `loadlibrary` bindings with Psychtoolbox calibration, validation, and real-time gaze cursor utilities.
+- **Offline Simulation & Persistence**: Built-in simulation mode (`DummyPupilioET.dll`) for hardware-free script development, plus DeepGaze 2.4.7+ calibration persistence (`saveCalibrationParam` / `loadCalibrationParam`).
+- **Intuitive Workflow**: Simplified calibration, validation, recording, event triggering, and offline I-DT event detection with minimal setup.
 
 ### Specifications
 | Specifications                 | AIO <br/>(Commercial Use) | PRO<br/>(Research)    | DVS-2K¹<br/>(Premier Research) |
@@ -121,37 +121,45 @@ sca;
 ## Common Configuration Options
 
 ```matlab
-config.cali_mode       = 2;       % 0 = skip, 2 = two-point, 4 = four-point, 5 = five-point
+config.cali_mode       = 2;       % 0 = skip, 2 = two-point, 5 = five-point, 9 = nine-point
 config.look_ahead      = 2;       % heuristic filter window (0-4)
 config.active_eye      = 0;       % 0 = binocular, -1 = left only, 1 = right only
 config.sampling_rate   = 400;     % 200 or 400 Hz; auto-falls back to 200 if unsupported
-config.face_previewing = 1;       % show live face preview during calibration
-config.lang            = "en-US"; % UI language (en-US, zh-CN, zh-HK, fr-FR, es-ES, jp-JP, ko-KR)
+config.face_previewing = true;    % show live face preview during calibration
+config.simulation_mode = false;   % true = use DummyPupilioET.dll without hardware
+config.cali_param_path = '';      % optional saved cali.bin path (DeepGaze 2.4.7+)
+config.lang            = 'en-US'; % UI language (en-US, zh-CN, zh-HK, fr-FR, es-ES, jp-JP, ko-KR)
 ```
 
 ## Notes
 
-- **Cleanup on error.** Wrap the body in `try` / `catch` and put `releaseTracker` + `sca` in the `catch` block, as shown in the longer demos (`picture_viewing_task.m`, `video_viewing_task.m`). This prevents the tracker from being left open if an exception occurs mid-run.
+- **Cleanup on error.** Wrap the body in `try` / `catch` and put `releaseTracker` + `sca` in the cleanup section, as shown in the longer demos (`picture_viewing_task.m`, `video_viewing_task.m`). This prevents the tracker from being left open if an exception occurs mid-run.
 
 - **File encoding.** Set `config.lang` explicitly. Psychtoolbox's default text encoding can garble non-ASCII strings on some Windows installations.
 
-- **Track a different stimulus.** Replace the 5-second wait with your own drawing loop — read gaze with `estimateGaze(tracker)` or `getCurrentGaze(tracker)` on each frame. See `picture_viewing_task.m` for a complete example with gaze cursors.
+- **Track a different stimulus.** Replace the 5-second wait with your own drawing loop — read gaze with `[ok, left, right, bino, ts] = estimateGaze(tracker)` or `[ok, left, right, bino] = getCurrentGaze(tracker)` on each frame. See [`picture_viewing_task.m`](./pupilio_example/picture_viewing/picture_viewing_task.m) for a complete example with gaze cursors.
 
-- **Event markers.** Call `setTrigger(tracker, code)` to stamp a marker into the recorded stream at any point (e.g. stimulus onset).
+- **Event markers.** Call `sendTrigger(tracker, code)` to stamp a non-negative integer marker into the recorded stream at any point (e.g. stimulus onset).
+
+- **Calibration persistence (DeepGaze 2.4.7+).** After a successful calibration, call `saveCalibrationParam(tracker, 'cali.bin')` to export the 168-byte calibration blob. On subsequent runs, set `config.cali_param_path = 'cali.bin'` before `initializeTracker(config)` (or call `loadCalibrationParam(tracker, 'cali.bin')`) to skip recalibration.
+
+- **Diagnostics.** Call `getLastError(tracker)` to retrieve detailed error text reported by the native DLL.
 
 ## Configuration Reference
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `cali_mode` | `int32` | `2` | Calibration target count. `0` skips calibration, `2` two-point, `4` four-point, `5` five-point. |
-| `look_ahead` | `int32` | `2` | Heuristic filter window size (0-4). |
-| `sampling_rate` | `int32` | `0` | `0` = auto-select. `200` or `400` Hz. Auto-falls back to 200 if unsupported. |
+| `cali_mode` | `int32` | `2` | Calibration target count: `0` (skip), `2` (two-point), `5` (five-point), or `9` (nine-point). |
+| `look_ahead` | `int32` | `2` | Heuristic filter window size (`0`–`4`). |
+| `sampling_rate` | `int32` | `0` | `0` = auto-select. `200` or `400` Hz. Auto-falls back to `200` if unsupported. |
 | `active_eye` | `int32` | `0` | `0` = binocular, `-1` = left only, `1` = right only. |
 | `enable_kappa_verification` | `logical` | `true` | Enable kappa-angle verification after calibration. |
 | `face_previewing` | `logical` | `true` | Show live camera preview during calibration. |
+| `simulation_mode` | `logical` | `false` | Load `DummyPupilioET.dll` for hardware-free simulation and testing. |
+| `cali_param_path` | `char` | `''` | Optional path to a saved calibration parameter file (`cali.bin`) loaded during `initializeTracker`. |
 | `lang` | `char` | `'zh-CN'` | UI language. See list below. |
-| `enable_debug_logging` | `logical` | `false` | Write debug logs to `log_directory`. |
-| `enable_validation_result_saving` | `logical` | `true` | Save validation results to disk after calibration. |
+| `enable_debug_logging` | `logical` | `false` | Write native debug logs to `log_directory`. |
+| `enable_validation_result_saving` | `logical` | `true` | Save validation accuracy summary JSON under `./calibration/<session_name>/`. |
 
 ### Supported Languages
 
@@ -195,7 +203,7 @@ config.lang            = "en-US"; % UI language (en-US, zh-CN, zh-HK, fr-FR, es-
          │
          ▼
 ┌──────────────────┐
-│  Experiment Loop │  ◄─── estimateGaze / setTrigger
+│  Experiment Loop │  ◄─── estimateGaze / sendTrigger
 └────────┬─────────┘
          │
          ▼
@@ -235,11 +243,13 @@ config.lang            = "en-US"; % UI language (en-US, zh-CN, zh-HK, fr-FR, es-
 
 ## See Also
 
-- [`picture_viewing_task.m`](./picture_viewing_task.m) — full example with gaze cursors and image stimuli.
-- [`video_viewing_task.m`](./video_viewing_task.m) — video playback with real-time gaze tracking.
-- [`fixation_stability.m`](./fixation_stability.m) — minimal gaze-cursor demo.
-- [`DefaultConfig.m`](./DefaultConfig.m) — complete configuration reference.
-- [`CalibrationMode.m`](./CalibrationMode.m) — calibration mode enumeration.
+- [`quick_start.m`](./pupilio_example/quick_start/quick_start.m) — minimal recording example.
+- [`picture_viewing_task.m`](./pupilio_example/picture_viewing/picture_viewing_task.m) — full example with gaze cursors, triggers, and image stimuli.
+- [`video_viewing_task.m`](./pupilio_example/video_playback/video_viewing_task.m) — video playback with real-time gaze tracking.
+- [`fixation_stability.m`](./pupilio_example/fixation_stability/fixation_stability.m) — minimal gaze-cursor demo.
+- [`unitestOfflineSimulation.m`](./pupilio_unitest/unitestOfflineSimulation.m) — headless simulation test suite using `DummyPupilioET.dll`.
+- [`DefaultConfig.m`](./pupilio/DefaultConfig.m) — complete configuration reference.
+- [`CalibrationMode.m`](./pupilio/CalibrationMode.m) — calibration mode enumeration.
 
 ---
 
@@ -255,5 +265,5 @@ Pupilio is a proprietary software developed by Hangzhou Shenning Technology Co.,
 ## Acknowledgments
 Pupilio is developed and maintained by Hangzhou Shenning Technology Co., Ltd. Special thanks to the community for their valuable feedback and support.
 
-*Last updated: 2026-06-21*
+*Last updated: 2026-12-19*
 

@@ -1,46 +1,55 @@
 function [success, trackerHandler] = releaseTracker(trackerHandler)
-%RELEASETRACKER Release all tracker resources and unload library
-%   [success, trackerHandler] = releaseTracker(trackerHandler) properly releases 
-%   resources, clears MATLAB objects referencing the library, and unloads the 
-%   library. Returns true if successful, and the updated tracker handle.
+%RELEASETRACKER Release all tracker resources and unload library.
+%   [success, trackerHandler] = releaseTracker(trackerHandler) properly releases
+%   native resources, clears MATLAB objects referencing the library, and unloads
+%   the library. Returns true if successful, and the updated tracker handle.
 
     success = false;
     
     % Validate input
-    if nargin < 1 || isempty(trackerHandler) || ~isfield(trackerHandler, 'libName')
+    if nargin < 1 || isempty(trackerHandler) || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName')
         error('releaseTracker:invalidInput', 'Invalid tracker handle');
     end
     
-    LIB_NAME = trackerHandler.libName;
+    LIB_NAME = char(trackerHandler.libName);
     MAX_ATTEMPTS = 3;
-    RETRY_DELAY = 0.5;
+    RETRY_DELAY = 0.25;
     
     % Early return if library not loaded
     if ~libisloaded(LIB_NAME)
         fprintf('[%s] Library not loaded - nothing to release\n', LIB_NAME);
+        if isfield(trackerHandler, 'isInitialized')
+            trackerHandler.isInitialized = false;
+        end
+        if isfield(trackerHandler, 'isSampling')
+            trackerHandler.isSampling = false;
+        end
         success = true;
         return;
     end
     
-    %% Release tracker resources
-    pause(1.0); % Allow recording to stop
-    
-    for attempt = 1:MAX_ATTEMPTS
-        try
-            releaseStatus = calllib(LIB_NAME, 'pupil_io_release');
-            if releaseStatus == 0
-                fprintf('[%s] Successfully released internal resources\n', LIB_NAME);
-                break;
-            else
-                fprintf('[%s] Release failed with code %d (attempt %d)\n', ...
-                        LIB_NAME, releaseStatus, attempt);
+    %% Release native tracker resources (if initialized)
+    shouldRelease = ~isfield(trackerHandler, 'isInitialized') || trackerHandler.isInitialized;
+    if shouldRelease
+        pause(0.2); % Brief settle window for active threads
+        
+        for attempt = 1:MAX_ATTEMPTS
+            try
+                releaseStatus = calllib(LIB_NAME, 'pupil_io_release');
+                if releaseStatus == 0
+                    fprintf('[%s] Successfully released internal resources\n', LIB_NAME);
+                    break;
+                else
+                    fprintf('[%s] Release returned code %d (%s) (attempt %d/%d)\n', ...
+                            LIB_NAME, releaseStatus, interpretStatus(releaseStatus), attempt, MAX_ATTEMPTS);
+                end
+            catch ME
+                fprintf('[%s] Release error on attempt %d/%d: %s\n', ...
+                        LIB_NAME, attempt, MAX_ATTEMPTS, ME.message);
             end
-        catch ME
-            fprintf('[%s] Release error on attempt %d: %s\n', ...
-                    LIB_NAME, attempt, ME.message);
-        end
-        if attempt < MAX_ATTEMPTS
-            pause(RETRY_DELAY);
+            if attempt < MAX_ATTEMPTS
+                pause(RETRY_DELAY);
+            end
         end
     end
 
@@ -53,29 +62,26 @@ function [success, trackerHandler] = releaseTracker(trackerHandler)
         unloadlibrary(LIB_NAME);
         fprintf('[%s] Library unloaded successfully\n', LIB_NAME);
         
-        pause(1.0);
+        pause(0.2);
         
-        % Update tracker state
         if isfield(trackerHandler, 'isInitialized')
             trackerHandler.isInitialized = false;
+        end
+        if isfield(trackerHandler, 'isSampling')
+            trackerHandler.isSampling = false;
         end
         
         success = true;
         
     catch ME
         fprintf('[%s] Unload error: %s\n', LIB_NAME, getReport(ME, 'extended'));
-        
-        % Emergency cleanup attempt
-        try
-            if libisloaded(LIB_NAME)
-                evalin('caller', 'clear(''libpointer'', ''libstruct'')');
-                unloadlibrary(LIB_NAME);
-                fprintf('[%s] Emergency unload succeeded after clearing objects\n', LIB_NAME);
-                success = true;
-            end
-        catch
-            fprintf('[%s] FATAL: Library could not be unloaded. Please restart MATLAB.\n', LIB_NAME);
+        if isfield(trackerHandler, 'isInitialized')
+            trackerHandler.isInitialized = false;
         end
+        if isfield(trackerHandler, 'isSampling')
+            trackerHandler.isSampling = false;
+        end
+        fprintf('[%s] FATAL: Library could not be unloaded (outstanding libpointer/libstruct references may still exist).\n', LIB_NAME);
     end
 end
 

@@ -2,6 +2,7 @@
 % MATLAB version of quick_start.py
 % Demonstrates basic eye-tracking: initialization, calibration, recording, saving.
 
+tracker = [];
 try
 %% 1. Initialize Tracker with default configuration + language setting
     config = DefaultConfig();
@@ -67,9 +68,18 @@ catch ME
 end
 
 %% 8. Cleanup
-try
-    releaseTracker(tracker);
-catch
+if ~isempty(tracker)
+    try
+        [ok, isSampling] = getSamplingStatus(tracker);
+        if ok && isSampling
+            stopSampling(tracker);
+        end
+    catch
+    end
+    try
+        releaseTracker(tracker);
+    catch
+    end
 end
 
 try

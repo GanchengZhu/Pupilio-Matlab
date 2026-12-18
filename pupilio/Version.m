@@ -14,7 +14,7 @@ classdef Version
         STATUS = 'stable'; % 'alpha', 'beta', 'rc', or 'stable'
         
         % Release date (YYYY-MM-DD)
-        DATE = '2026-10-09';
+        DATE = '2026-12-19';
     end
     
     methods (Static)

@@ -7,6 +7,11 @@ function unitestCalibration(durationSec)
 %   Example:
 %       unitestCalibration(10);
 
+if nargin < 1
+    durationSec = 10;
+end
+
+tracker = [];
 try
     %% Initialize System
     config = DefaultConfig();
@@ -22,19 +27,25 @@ try
     createSession(tracker, 'cali_test');
     
     %% Initialize Display
-    PsychDefaultSetup(1);
     Screen('Preference', 'Verbosity', 1); % Increase verbosity for debugging
     Screen('Preference', 'SkipSyncTests', 1); % Skip sync tests (temporarily)
+    PsychDefaultSetup(1);
+    KbName('UnifyKeyNames');
 
     screenNum = max(Screen('Screens'));
     [window, windowRect] = Screen('OpenWindow', screenNum);
 
     %% Run Calibration
     cali = CalibrationGraphics(tracker, window);
-    % cali.draw(true);
+    cali.draw(true);
     
-    %% Prepare Stimuli    
-    imgMatrix = imread('old_town.jpg');
+    %% Prepare Stimuli
+    scriptDir = fileparts(mfilename('fullpath'));
+    imgPath = fullfile(scriptDir, 'old_town.jpg');
+    if ~exist(imgPath, 'file')
+        imgPath = 'old_town.jpg';
+    end
+    imgMatrix = imread(imgPath);
     imgTexture = Screen('MakeTexture', window, imgMatrix);
     [imgH, imgW, ~] = size(imgMatrix);
     
@@ -96,7 +107,7 @@ try
     end
     
     timeString = char(datetime('now','Format','yyyyMMdd_HHmmss'));
-    dataFileName = sprintf('cali_test_%s.txt', timeString);
+    dataFileName = sprintf('cali_test_%s.csv', timeString);
     savePath = fullfile(dataDir, dataFileName);
     
     if ~saveDataTo(tracker, savePath)
@@ -115,9 +126,11 @@ catch ME
 end
 
 %% Cleanup
-try
-    releaseTracker(tracker);
-catch
+if ~isempty(tracker)
+    try
+        releaseTracker(tracker);
+    catch
+    end
 end
 
 try

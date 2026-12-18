@@ -40,7 +40,7 @@
 
 classdef CalibrationGraphics < handle
     properties
-        % Constants - screen-space layout (matches Python SDK)
+        % Constants - screen-space layout (updated dynamically from PTB window)
         SCREEN_CENTER_X = 960.0;
         SCREEN_CENTER_Y = 540.0;
         SCALE_X = 7.0;
@@ -77,7 +77,7 @@ classdef CalibrationGraphics < handle
         config
         tracker
 
-        % folder
+        % Folder
         currentFolder
 
         % Fonts
@@ -89,14 +89,18 @@ classdef CalibrationGraphics < handle
         refreshRate = 60;
         animation_frequency
 
-        % calculator for coordinates transformation, etc.
+        % Calculator for visual-angle and coordinate conversions
         calculator
 
-        % Resources
+        % Cached resources (loaded once, closed on cleanup/delete)
         clock_textures = struct();
         clock_height = 100;
         animation_textures = {};
         animation_sizes = {};
+        smiling_face_tex = [];
+        frowning_face_tex = [];
+        beep_y = [];
+        beep_fs = 8000;
 
         % Calibration points
         calibration_points
@@ -108,6 +112,10 @@ classdef CalibrationGraphics < handle
         previewer_size = [512, 512];
         previewer_positions = struct();
         previewer_textures = struct();
+        previewer_started = false;
+
+        % Active background color
+        bg_color = [255, 255, 255];
 
         % State variables
         phase_adjust_position = true;
@@ -129,6 +137,7 @@ classdef CalibrationGraphics < handle
         error_threshold = 2;
         calibration_point_index = 0;
         drawing_validation_result = false;
+        validation_result_saved = false;
         hands_free = false;
         hands_free_adjust_head_wait_time = 10;
         hands_free_adjust_head_start_timestamp = 0;
@@ -159,97 +168,179 @@ classdef CalibrationGraphics < handle
             obj.tracker = tracker;
             obj.window = screen;
 
-            % hide the mouse cursor
-            HideCursor(obj.window);
+            try
+                KbName('UnifyKeyNames');
+            catch
+            end
+
+            % Hide mouse cursor during calibration
+            try
+                HideCursor(obj.window);
+            catch
+            end
+
+            % Enable alpha blending for RGBA PNG assets
+            try
+                Screen('BlendFunction', obj.window, 'GL_SRC_ALPHA', 'GL_ONE_MINUS_SRC_ALPHA');
+            catch
+            end
 
             % Get full path of the current script
             currentScriptPath = mfilename('fullpath');
             [currentFolder, ~, ~] = fileparts(currentScriptPath);
             obj.currentFolder = currentFolder;
 
-            % Initialize configuration
+            % Initialize configuration and synchronize actual PTB window size
             obj.config = tracker.config;
             obj.calibration_points = tracker.caliPoints;
+
+            obj.windowRect = Screen('Rect', obj.window);
+            [winW, winH] = Screen('WindowSize', obj.window);
+            winW = double(winW);
+            winH = double(winH);
+
+            obj.config.screen_width_pix = int32(winW);
+            obj.config.screen_height_pix = int32(winH);
+            obj.SCREEN_CENTER_X = winW / 2.0;
+            obj.SCREEN_CENTER_Y = winH / 2.0;
 
             % Set up text parameters
             Screen('TextFont', obj.window, 'Arial');
             Screen('TextSize', obj.window, obj.font_size);
 
-            % Initialize calculator
+            % Initialize calculator with actual window pixel dimensions
             obj.calculator = Calculator(...
-                obj.config.screen_width_pix, ...
-                obj.config.screen_height_pix, ...
+                winW, winH, ...
                 obj.config.screen_width_cm, ...
                 obj.config.screen_height_cm);
 
             % Initialize calibration bounds
-            rec_w = double(600);
+            rec_w = 600.0;
             rec_h = rec_w;
-            rec_x = double(obj.config.screen_width_pix/2 - rec_w/2);
-            rec_y = double(obj.config.screen_height_pix/2 - rec_h/2);
-            obj.face_in_rect = [rec_x  rec_y  rec_x + rec_w  rec_y + rec_h];
-            obj.calibration_bounds = [0, 0, obj.config.screen_width_pix, obj.config.screen_height_pix];
+            rec_x = winW / 2.0 - rec_w / 2.0;
+            rec_y = winH / 2.0 - rec_h / 2.0;
+            obj.face_in_rect = [rec_x, rec_y, rec_x + rec_w, rec_y + rec_h];
+            obj.calibration_bounds = [0, 0, winW, winH];
 
-            % Initialize validation points
-            obj.validation_points = [...
+            % Initialize validation points (4 peripheral + center)
+            periph = [...
                 0.5, 0.08; ...
                 0.08, 0.5; ...
                 0.92, 0.5; ...
                 0.5, 0.92];
+            obj.validation_points = [periph(randperm(size(periph, 1)), :); 0.5, 0.5];
 
-            % target animation frequence
-            obj.animation_frequency = obj.config.cali_target_animation_frequency;
+            % Target animation frequency
+            obj.animation_frequency = double(obj.config.cali_target_animation_frequency);
 
-            % Shuffle validation points
-            obj.validation_points = [obj.validation_points; 0.5, 0.5];
+            % Scale validation points to display pixels
+            obj.validation_points(:, 1) = obj.validation_points(:, 1) * winW;
+            obj.validation_points(:, 2) = obj.validation_points(:, 2) * winH;
 
-            % Scale validation points
-            obj.validation_points(:,1) = obj.validation_points(:,1) * double(obj.calibration_bounds(3));
-            obj.validation_points(:,2) = obj.validation_points(:,2) * double(obj.calibration_bounds(4));
-
-            % Load resources (placeholder - actual implementation would load images)
+            % Preload image & audio resources once (prevents per-frame disk I/O & GPU leaks)
             obj.load_resources();
 
-            % Initialize previewer if needed
+            % Previewer layout positions
             obj.previewer_positions.left = [...
-                obj.previewer_size(1)/2 + 79 - obj.previewer_size(1)/2, ...
-                obj.config.screen_height_pix/2 - obj.previewer_size(2)/2];
+                79.0, ...
+                winH / 2.0 - double(obj.previewer_size(2)) / 2.0];
             obj.previewer_positions.right = [...
-                obj.config.screen_width_pix - obj.previewer_size(1)/2 - 79 - obj.previewer_size(1)/2, ...
-                obj.config.screen_height_pix/2 - obj.previewer_size(2)/2];
+                winW - double(obj.previewer_size(1)) - 79.0, ...
+                winH / 2.0 - double(obj.previewer_size(2)) / 2.0];
 
-            % Initialize validation sample stores
+            % Initialize state variables
             obj.initialize_variables();
 
             % Get frame duration
             obj.ifi = Screen('GetFlipInterval', obj.window);
-            obj.refreshRate = 1/obj.ifi;
+            obj.refreshRate = 1 / obj.ifi;
+        end
 
-            % initialize face previewer
-            if obj.config.face_previewing
-                udp_address = '127.0.0.1';  % Localhost
-                port = 5000;                % Example port number
-                facePreviewerInit(obj.tracker, udp_address, port);
-                facePreviewerStart(obj.tracker);
+        function delete(obj)
+            % Destructor: safely release GPU textures and stop previewer
+            obj.cleanup_resources();
+        end
+
+        function cleanup_resources(obj)
+            %CLEANUP_RESOURCES Close cached PTB textures and stop UDP previewer if active.
+            obj.stop_previewer_if_running();
+
+            texList = [];
+            for i = 1:numel(obj.animation_textures)
+                if ~isempty(obj.animation_textures{i})
+                    texList(end + 1) = obj.animation_textures{i}; %#ok<AGROW>
+                end
+            end
+            obj.animation_textures = {};
+
+            if ~isempty(obj.smiling_face_tex)
+                texList(end + 1) = obj.smiling_face_tex;
+                obj.smiling_face_tex = [];
+            end
+            if ~isempty(obj.frowning_face_tex)
+                texList(end + 1) = obj.frowning_face_tex;
+                obj.frowning_face_tex = [];
+            end
+
+            if ~isempty(texList)
+                try
+                    Screen('Close', texList);
+                catch
+                    % Window may already be closed via sca
+                end
             end
         end
 
         function load_resources(obj)
-            % Load clock number textures (placeholder)
-            for n = 0:9
-                % In a real implementation, you would load actual images here
+            % Preload animated target frames once with alpha preservation
+            max_size = double(obj.config.cali_target_img_maximum_size);
+            min_size = double(obj.config.cali_target_img_minimum_size);
+
+            targetPath = obj.config.cali_target_img;
+            if ~exist(targetPath, 'file')
+                targetPath = fullfile(obj.currentFolder, 'asset', 'windmill.png');
             end
 
-            % Initialize animation textures
-            max_size = obj.config.cali_target_img_maximum_size;
-            min_size = obj.config.cali_target_img_minimum_size;
-
+            [tar_img, ~, tar_alpha] = imread(targetPath);
             for i = 1:20
-                size_val = min_size + (max_size - min_size) * i / 19;
+                size_val = max(1, round(min_size + (max_size - min_size) * (i - 1) / 19));
                 obj.animation_sizes{i} = [size_val, size_val];
-                [tar_img, ~, alpha] = imread(fullfile(obj.currentFolder, 'asset', 'windmill.png'));
                 resizedImage = imresize(tar_img, obj.animation_sizes{i});
+                if size(resizedImage, 3) == 3 && ~isempty(tar_alpha)
+                    resizedAlpha = imresize(tar_alpha, obj.animation_sizes{i});
+                    resizedImage = cat(3, resizedImage, resizedAlpha);
+                end
                 obj.animation_textures{i} = Screen('MakeTexture', obj.window, resizedImage);
+            end
+
+            % Preload face feedback textures once (eliminates 60 FPS imread + texture leak)
+            smilingPath = obj.config.cali_smiling_face_img;
+            if ~exist(smilingPath, 'file')
+                smilingPath = fullfile(obj.currentFolder, 'asset', 'smiling-face.png');
+            end
+            obj.smiling_face_tex = obj.make_rgba_texture(smilingPath);
+
+            frowningPath = obj.config.cali_frowning_face_img;
+            if ~exist(frowningPath, 'file')
+                frowningPath = fullfile(obj.currentFolder, 'asset', 'frowning-face.png');
+            end
+            obj.frowning_face_tex = obj.make_rgba_texture(frowningPath);
+
+            % Preload beep sound once
+            wavFile = obj.config.cali_target_beep;
+            if ~exist(wavFile, 'file')
+                wavFile = fullfile(obj.currentFolder, 'asset', 'beep.wav');
+            end
+            try
+                if exist(wavFile, 'file')
+                    [obj.beep_y, obj.beep_fs] = audioread(wavFile);
+                else
+                    obj.beep_fs = 8000;
+                    t = 0:1/obj.beep_fs:0.2;
+                    obj.beep_y = 0.5 * sin(2 * pi * 1000 * t);
+                end
+            catch
+                obj.beep_y = [];
             end
         end
 
@@ -262,11 +353,11 @@ classdef CalibrationGraphics < handle
             obj.need_validation = false;
             obj.graphics_finished = false;
             obj.exit = false;
-            obj.calibration_drawing_list = 1:5;
+            n_points = size(obj.validation_points, 1);
+            obj.calibration_drawing_list = 1:n_points;
             obj.calibration_timer = 0;
             obj.validation_timer = 0;
 
-            n_points = length(obj.validation_points);
             obj.validation_left_sample_store = cell(1, n_points);
             obj.validation_right_sample_store = cell(1, n_points);
             obj.validation_left_eye_distance_store = cell(1, n_points);
@@ -276,6 +367,7 @@ classdef CalibrationGraphics < handle
             obj.error_threshold = 2;
             obj.calibration_point_index = 0;
             obj.drawing_validation_result = false;
+            obj.validation_result_saved = false;
             obj.hands_free = false;
             obj.hands_free_adjust_head_wait_time = 10;
             obj.hands_free_adjust_head_start_timestamp = 0;
@@ -293,20 +385,20 @@ classdef CalibrationGraphics < handle
 
         function fallback_to_no_cali_and_restart(obj, bg_color, hands_free)
             if nargin < 2 || isempty(bg_color),   bg_color = obj.WHITE;   end
-            if nargin < 3 || isempty(hands_free), hands_free = false;    end
+            if nargin < 3 || isempty(hands_free), hands_free = false;     end
 
             fprintf('[CalibrationGraphics] ESC pressed; switching to no-calibration mode.\n');
 
             try
-                setCalibrationMode(obj.tracker, 0);
+                [obj.tracker, obj.calibration_points] = setCalibrationMode(obj.tracker, 0);
             catch ME
-                warning('setCalibrationMode(0) failed: %s', ME.message);
+                warning('CalibrationGraphics:fallbackFailed', 'setCalibrationMode(0) failed: %s', ME.message);
                 obj.stop_all_sounds();
                 return;
             end
 
-            obj.config.cali_mode         = 0;
-            obj.tracker.config.cali_mode = 0;
+            obj.config.cali_mode         = int32(0);
+            obj.tracker.config.cali_mode = int32(0);
 
             obj.abort_with_fallback = false;
 
@@ -318,20 +410,15 @@ classdef CalibrationGraphics < handle
         end
 
         function cleanup_after_calibration(obj)
-            %CLEANUP_AFTER_CALIBRATION Stop the leftover native sampling thread.
-            %   Mirrors the Python SDK's calibration_draw tail. Without this,
-            %   pupil_io_estimate_gaze may keep returning ET_CALI_CONTINUE
-            %   after startSampling() because the DLL is still in the
-            %   calibration state.
+            %CLEANUP_AFTER_CALIBRATION Stop previewer and any leftover native sampling thread.
+            obj.stop_previewer_if_running();
+
             try
-                if getSamplingStatus(obj.tracker)
-                    % fprintf(['[CalibrationGraphics] Calibration left sampling active; ' ...
-                    %          'stopping it so startSampling() can proceed.\n']);
+                [ok, isSampling] = getSamplingStatus(obj.tracker);
+                if ok && isSampling
                     try
                         stopSampling(obj.tracker);
                     catch ME
-                        % The wrapper may throw if the native side reports no
-                        % thread. That's benign here; suppress it.
                         if ~contains(ME.message, 'No sampling thread')
                             warning('[CalibrationGraphics] stopSampling failed: %s', ME.message);
                         end
@@ -342,7 +429,7 @@ classdef CalibrationGraphics < handle
             end
         end
 
-        function stop_all_sounds(obj)
+        function stop_all_sounds(~)
             try
                 clear sound;  %#ok<CLSOUND>
             catch
@@ -357,7 +444,7 @@ classdef CalibrationGraphics < handle
             DrawFormattedText(obj.window, '+', ...
                 ground_truth_point(1), ground_truth_point(2), obj.GREEN);
 
-            if isempty(estimated_point) || any(isnan(estimated_point))
+            if isempty(estimated_point) || any(~isfinite(estimated_point))
                 return;
             end
 
@@ -370,19 +457,23 @@ classdef CalibrationGraphics < handle
         end
 
         function draw_error_text(obj, min_error, ground_truth_point, is_left)
+            if isempty(min_error) || ~isfinite(double(min_error))
+                return;
+            end
+
             Screen('TextSize', obj.window, obj.error_font_size);
 
             if is_left
-                error_text = sprintf('L: %.2f°', min_error);
+                error_text = sprintf('L: %.2f°', double(min_error));
                 height_position = 1;
             else
-                error_text = sprintf('R: %.2f°', min_error);
+                error_text = sprintf('R: %.2f°', double(min_error));
                 height_position = 2;
             end
 
             DrawFormattedText(obj.window, error_text, ...
                 double(ground_truth_point(1)), ...
-                double(ground_truth_point(2) + 20 * height_position), ...
+                double(ground_truth_point(2)) + 20 * height_position, ...
                 obj.BLACK);
 
             Screen('TextSize', obj.window, obj.font_size);
@@ -393,34 +484,41 @@ classdef CalibrationGraphics < handle
                 obj.config.instruction_calibration_over, ...
                 obj.config.instruction_recalibration};
 
-            if contains(obj.config.lang, 'en-')
-                x = obj.config.screen_width_pix - 600;
-                y = obj.config.screen_height_pix - 96;
-            elseif contains(obj.config.lang, 'zh-')
-                x = obj.config.screen_width_pix - 464;
-                y = obj.config.screen_height_pix - 96;
-            elseif contains(obj.config.lang, 'jp-')
-                x = obj.config.screen_width_pix - 712;
-                y = obj.config.screen_height_pix - 96;
-            elseif contains(obj.config.lang, 'ko-')
-                x = obj.config.screen_width_pix - 464;
-                y = obj.config.screen_height_pix - 96;
-            elseif contains(obj.config.lang, 'fr-')
-                x = obj.config.screen_width_pix - 715;
-                y = obj.config.screen_height_pix - 96;
-            elseif contains(obj.config.lang, 'es-')
-                x = obj.config.screen_width_pix - 512;
-                y = obj.config.screen_height_pix - 144;
+            winW = double(obj.config.screen_width_pix);
+            winH = double(obj.config.screen_height_pix);
+            lang = char(obj.config.lang);
+
+            if startsWith(lang, 'en')
+                x = winW - 600;
+                y = winH - 96;
+            elseif startsWith(lang, 'zh')
+                x = winW - 464;
+                y = winH - 96;
+            elseif startsWith(lang, 'jp')
+                x = winW - 712;
+                y = winH - 96;
+            elseif startsWith(lang, 'ko')
+                x = winW - 464;
+                y = winH - 96;
+            elseif startsWith(lang, 'fr')
+                x = winW - 715;
+                y = winH - 96;
+            elseif startsWith(lang, 'es')
+                x = winW - 512;
+                y = winH - 144;
             else
-                error('Unknown language: %s, please check the code.', obj.config.lang);
+                x = winW - 600;
+                y = winH - 96;
             end
+
+            x = max(20, x);
+            y = max(20, y);
 
             Screen('TextSize', obj.window, obj.error_font_size);
             for n = 1:length(legend_texts)
-                lines = strsplit(legend_texts{n}, '\n');
+                lines = strsplit(char(legend_texts{n}), '\n');
                 for m = 1:length(lines)
-                    DrawFormattedText(obj.window, lines{m}, ...
-                        double(x), double(y), obj.BLACK);
+                    DrawFormattedText(obj.window, lines{m}, double(x), double(y), obj.BLACK);
                     y = y + 25;
                 end
             end
@@ -434,16 +532,14 @@ classdef CalibrationGraphics < handle
                 obj.config.legend_left_eye, ...
                 obj.config.legend_right_eye};
             color_list = {obj.GREEN, obj.CRIMSON, obj.CORAL};
-            x = 128;
-            y = obj.config.screen_height_pix - 128;
+            x = 128.0;
+            y = double(obj.config.screen_height_pix) - 128.0;
 
             Screen('TextSize', obj.window, obj.error_font_size);
             for n = 1:length(legend_texts)
-                DrawFormattedText(obj.window, '+', ...
-                    double(x), double(y), color_list{n});
-                DrawFormattedText(obj.window, legend_texts{n}, ...
-                    double(x + 20), double(y), obj.BLACK);
-                y = y + 25;
+                DrawFormattedText(obj.window, '+', x, y, color_list{n});
+                DrawFormattedText(obj.window, legend_texts{n}, x + 20.0, y, obj.BLACK);
+                y = y + 25.0;
             end
 
             Screen('TextSize', obj.window, obj.font_size);
@@ -451,29 +547,31 @@ classdef CalibrationGraphics < handle
 
         function draw_animation(obj, point, time_elapsed)
             index = mod(floor(time_elapsed * (obj.animation_frequency * 20)), 20) + 1;
-            width = obj.animation_sizes{index}(1);
-            height = obj.animation_sizes{index}(2);
+            width = double(obj.animation_sizes{index}(1));
+            height = double(obj.animation_sizes{index}(2));
+            px = double(point(1));
+            py = double(point(2));
 
             Screen('DrawTexture', obj.window, obj.animation_textures{index}, [], ...
-                [point(1) - double(width/2), point(2) - double(height/2), ...
-                point(1) + double(width/2), point(2) + double(height/2)]);
+                [px - width / 2.0, py - height / 2.0, ...
+                 px + width / 2.0, py + height / 2.0]);
         end
 
         function draw(obj, validate, bg_color, skip_pos_adjust)
-            if nargin < 2
+            if nargin < 2 || isempty(validate)
                 validate = false;
             end
-            if nargin < 3
+            if nargin < 3 || isempty(bg_color)
                 bg_color = obj.WHITE;
             end
-            if nargin < 4
+            if nargin < 4 || isempty(skip_pos_adjust)
                 skip_pos_adjust = false;
             end
 
+            obj.bg_color = bg_color;
             obj.initialize_variables();
             obj.no_cali_mode = obj.isNoCaliMode();
             obj.skip_pos_adjust = skip_pos_adjust;
-
             obj.need_validation = validate && ~obj.no_cali_mode;
 
             if obj.skip_pos_adjust
@@ -485,88 +583,90 @@ classdef CalibrationGraphics < handle
                 end
             end
 
+            obj.ensure_previewer_started();
             trackerCalibrationInit(obj.tracker);
 
-            targetIFI = 1/60;
-            obj.waitframes = round(targetIFI/obj.ifi);
-            if obj.waitframes < 1
-                obj.waitframes = 1;
-            end
-
+            targetIFI = 1 / 60;
+            obj.waitframes = max(1, round(targetIFI / obj.ifi));
             obj.vbl = Screen('Flip', obj.window);
 
-            while ~obj.exit
-                user_response_continue = false;
-                user_response_recali = false;
+            try
+                while ~obj.exit
+                    user_response_continue = false;
+                    user_response_recali = false;
 
-                [keyIsDown, ~, keyCode] = KbCheck;
-                if keyIsDown
-                    user_response_continue = keyCode(KbName('Return')) || keyCode(KbName('space'));
-                    user_response_recali = keyCode(KbName('r'));
+                    [keyIsDown, ~, keyCode] = KbCheck;
+                    if keyIsDown
+                        user_response_continue = keyCode(KbName('Return')) || keyCode(KbName('space'));
+                        user_response_recali = keyCode(KbName('r'));
 
-                    if keyCode(KbName('ESCAPE'))
-                        obj.exit = true;
-                        obj.abort_with_fallback = true;
-                    elseif keyCode(KbName('q'))
-                        obj.exit = true;
-                        obj.abort_with_fallback = false;
-                    end
-
-                    clearKeyboardEvents();
-                end
-
-                if user_response_continue
-                    if obj.phase_adjust_position
-                        obj.phase_adjust_position = false;
-                        if obj.no_cali_mode
-                            obj.phase_calibration = true;
-                        else
-                            obj.calibration_preparing = true;
+                        if keyCode(KbName('ESCAPE'))
+                            obj.exit = true;
+                            obj.abort_with_fallback = true;
+                        elseif keyCode(KbName('q'))
+                            obj.exit = true;
+                            obj.abort_with_fallback = false;
                         end
 
-                    elseif obj.calibration_preparing
-                        obj.phase_adjust_position = false;
-                        obj.calibration_preparing = false;
-                        obj.phase_calibration = true;
+                        clearKeyboardEvents();
+                    end
 
-                    elseif obj.validation_preparing
-                        obj.phase_validation = true;
-                        obj.validation_preparing = false;
+                    if user_response_continue
+                        if obj.phase_adjust_position
+                            obj.phase_adjust_position = false;
+                            if obj.no_cali_mode
+                                obj.phase_calibration = true;
+                            else
+                                obj.calibration_preparing = true;
+                            end
 
-                    elseif obj.phase_validation && obj.drawing_validation_result
+                        elseif obj.calibration_preparing
+                            obj.phase_adjust_position = false;
+                            obj.calibration_preparing = false;
+                            obj.phase_calibration = true;
+
+                        elseif obj.validation_preparing
+                            obj.phase_validation = true;
+                            obj.validation_preparing = false;
+
+                        elseif obj.phase_validation && obj.drawing_validation_result
+                            obj.phase_validation = false;
+                        end
+                    elseif user_response_recali && obj.drawing_validation_result
                         obj.phase_validation = false;
+                        obj.drawing_validation_result = false;
+                        obj.draw(obj.need_validation, bg_color);
+                        return;
                     end
-                elseif user_response_recali && obj.drawing_validation_result
-                    obj.phase_validation = false;
-                    obj.drawing_validation_result = false;
-                    obj.draw(obj.need_validation, bg_color);
-                    return;
-                end
 
-                Screen('FillRect', obj.window, bg_color);
+                    Screen('FillRect', obj.window, bg_color);
 
-                if obj.phase_calibration && ~obj.phase_adjust_position && ~obj.calibration_preparing
-                    obj.draw_calibration_point();
-                elseif obj.calibration_preparing
-                    obj.draw_calibration_preparing();
-                elseif obj.validation_preparing
-                    obj.draw_validation_preparing();
-                elseif obj.phase_adjust_position
-                    if obj.config.face_previewing
-                        obj.draw_previewer();
+                    if obj.phase_calibration && ~obj.phase_adjust_position && ~obj.calibration_preparing
+                        obj.draw_calibration_point();
+                    elseif obj.calibration_preparing
+                        obj.draw_calibration_preparing();
+                    elseif obj.validation_preparing
+                        obj.draw_validation_preparing();
+                    elseif obj.phase_adjust_position
+                        if obj.config.face_previewing
+                            obj.draw_previewer();
+                        end
+                        obj.draw_adjust_position();
+                    elseif obj.phase_validation
+                        obj.draw_validation_point();
+                    elseif ~obj.phase_validation && ~obj.calibration_preparing && ...
+                            ~obj.phase_calibration && ~obj.phase_adjust_position && ...
+                            ~obj.validation_preparing
+
+                        obj.graphics_finished = true;
+                        obj.exit = true;
                     end
-                    obj.draw_adjust_position();
-                elseif obj.phase_validation
-                    obj.draw_validation_point();
-                elseif ~obj.phase_validation && ~obj.calibration_preparing && ...
-                        ~obj.phase_calibration && ~obj.phase_adjust_position && ...
-                        ~obj.validation_preparing
 
-                    obj.graphics_finished = true;
-                    obj.exit = true;
+                    obj.vbl = Screen('Flip', obj.window, obj.vbl + (obj.waitframes - 0.5) * obj.ifi);
                 end
-
-                obj.vbl = Screen('Flip', obj.window, obj.vbl + (obj.waitframes - 0.5) * obj.ifi);
+            catch ME
+                obj.cleanup_after_calibration();
+                rethrow(ME);
             end
 
             if obj.abort_with_fallback && ~obj.isNoCaliMode()
@@ -577,16 +677,17 @@ classdef CalibrationGraphics < handle
         end
 
         function draw_hands_free(obj, validate, bg_color, skip_pos_adjust)
-            if nargin < 2
+            if nargin < 2 || isempty(validate)
                 validate = false;
             end
-            if nargin < 3
+            if nargin < 3 || isempty(bg_color)
                 bg_color = obj.WHITE;
             end
-            if nargin < 4
+            if nargin < 4 || isempty(skip_pos_adjust)
                 skip_pos_adjust = false;
             end
 
+            obj.bg_color = bg_color;
             obj.initialize_variables();
             obj.no_cali_mode = obj.isNoCaliMode();
             obj.skip_pos_adjust = skip_pos_adjust;
@@ -603,44 +704,52 @@ classdef CalibrationGraphics < handle
                 end
             end
 
-            targetIFI = 1/60;
-            obj.waitframes = round(targetIFI/obj.ifi);
-            if obj.waitframes < 1
-                obj.waitframes = 1;
-            end
+            obj.ensure_previewer_started();
+            trackerCalibrationInit(obj.tracker);
+
+            targetIFI = 1 / 60;
+            obj.waitframes = max(1, round(targetIFI / obj.ifi));
             obj.vbl = Screen('Flip', obj.window);
 
-            while ~obj.exit
-                [keyIsDown, ~, keyCode] = KbCheck;
-                if keyIsDown
-                    if keyCode(KbName('ESCAPE'))
-                        obj.exit = true;
-                        obj.abort_with_fallback = true;
-                    elseif keyCode(KbName('q'))
-                        obj.exit = true;
-                        obj.abort_with_fallback = false;
+            try
+                while ~obj.exit
+                    [keyIsDown, ~, keyCode] = KbCheck;
+                    if keyIsDown
+                        if keyCode(KbName('ESCAPE'))
+                            obj.exit = true;
+                            obj.abort_with_fallback = true;
+                        elseif keyCode(KbName('q'))
+                            obj.exit = true;
+                            obj.abort_with_fallback = false;
+                        end
+                        clearKeyboardEvents();
                     end
-                    clearKeyboardEvents();
+
+                    Screen('FillRect', obj.window, bg_color);
+
+                    if obj.phase_calibration
+                        obj.draw_calibration_point();
+                    elseif obj.calibration_preparing
+                        obj.draw_calibration_preparing_hands_free();
+                    elseif obj.phase_adjust_position
+                        if obj.config.face_previewing
+                            obj.draw_previewer();
+                        end
+                        obj.draw_adjust_position();
+                    elseif obj.phase_validation
+                        obj.draw_validation_point();
+                    elseif ~obj.phase_validation && ~obj.calibration_preparing && ...
+                            ~obj.phase_calibration && ~obj.phase_adjust_position && ...
+                            ~obj.validation_preparing
+                        obj.graphics_finished = true;
+                        break;
+                    end
+
+                    obj.vbl = Screen('Flip', obj.window, obj.vbl + (obj.waitframes - 0.5) * obj.ifi);
                 end
-
-                Screen('FillRect', obj.window, bg_color);
-
-                if obj.phase_calibration
-                    obj.draw_calibration_point();
-                elseif obj.calibration_preparing
-                    obj.draw_calibration_preparing_hands_free();
-                elseif obj.phase_adjust_position
-                    obj.draw_adjust_position();
-                elseif obj.phase_validation
-                    obj.draw_validation_point();
-                elseif ~obj.phase_validation && ~obj.calibration_preparing && ...
-                        ~obj.phase_calibration && ~obj.phase_adjust_position && ...
-                        ~obj.validation_preparing
-                    obj.graphics_finished = true;
-                    break;
-                end
-
-                obj.vbl = Screen('Flip', obj.window, obj.vbl + (obj.waitframes - 0.5) * obj.ifi);
+            catch ME
+                obj.cleanup_after_calibration();
+                rethrow(ME);
             end
 
             if obj.abort_with_fallback && ~obj.isNoCaliMode()
@@ -659,25 +768,26 @@ classdef CalibrationGraphics < handle
 
             time_elapsed = GetSecs - obj.calibration_timer;
             status = getCalibrationStatus(obj.tracker, obj.calibration_point_index);
+            n_cali_pts = size(obj.calibration_points, 1);
 
             if status == ET_ReturnCode.ET_CALI_CONTINUE
-                obj.calibration_point_index = obj.calibration_point_index;
+                % Continue fixating current point
 
             elseif status == ET_ReturnCode.ET_CALI_NEXT_POINT
-                if obj.calibration_point_index + 1 == length(obj.calibration_points)
+                if obj.calibration_point_index + 1 >= n_cali_pts
                     obj.phase_calibration = false;
                     obj.validation_preparing = false;
                     if obj.need_validation && ~obj.hands_free
                         obj.validation_preparing = true;
                         obj.phase_validation = false;
                     elseif obj.hands_free && obj.need_validation
-                        obj.phase_calibration = false;
-                        obj.validation_preparing = false;
                         obj.phase_validation = true;
                     else
+                        Screen('FillRect', obj.window, obj.bg_color);
                         obj.exit = true;
                         obj.graphics_finished = true;
                     end
+                    return;
                 else
                     obj.calibration_point_index = obj.calibration_point_index + 1;
                     obj.calibration_timer = 0;
@@ -689,23 +799,18 @@ classdef CalibrationGraphics < handle
                 if obj.need_validation && ~obj.hands_free
                     obj.validation_preparing = true;
                 elseif obj.hands_free && obj.need_validation
-                    obj.phase_calibration = false;
-                    obj.validation_preparing = false;
                     obj.phase_validation = true;
                 else
-                    Screen('FillRect', obj.window, obj.WHITE);
+                    Screen('FillRect', obj.window, obj.bg_color);
                     obj.exit = true;
                     obj.graphics_finished = true;
-                    return;
                 end
+                return;
             end
 
-            if obj.calibration_point_index < length(obj.calibration_points)
-                point = obj.calibration_points(obj.calibration_point_index+1,:);
-                point = double(point);
-                px = double(point(1));
-                py = double(point(2));
-                obj.draw_animation([px, py], time_elapsed);
+            if obj.calibration_point_index < n_cali_pts
+                point = double(obj.calibration_points(obj.calibration_point_index + 1, :));
+                obj.draw_animation([point(1), point(2)], time_elapsed);
             end
         end
 
@@ -720,44 +825,24 @@ classdef CalibrationGraphics < handle
         end
 
         function draw_adjust_position(obj)
-            %DRAW_ADJUST_POSITION  Mirror Python SDK's _draw_adjust_position.
-            %
-            %   Draws a circular boundary around the screen centre, a
-            %   "best range" circle inside it, and a face image positioned
-            %   from the tracker's reported face position. The face circle
-            %   radius scales with distance (z), and both its fill colour and
-            %   the boundary colour react to how far the participant is from
-            %   the optimal z-range and how far they have drifted from
-            %   screen centre.
-            %
-            %   In hands-free mode, holding a good position for the countdown
-            %   advances the routine automatically; drifting out resets the
-            %   countdown.
-
             if ~obj.just_pos_sound_once
-                % Play the "adjust position" cue once. If you have a MATLAB
-                % equivalent of self._sound_pos, play it here.
                 obj.just_pos_sound_once = true;
             end
 
             [status, face_position] = getFacePosition(obj.tracker);
 
-            % ----------------------------------------------------------
-            % Sanity: no face at all
-            % ----------------------------------------------------------
-            has_face = ~isempty(face_position) && ...
-                       all(~isnan(face_position(1:3)));
+            has_face = (status == 0) && ~isempty(face_position) && ...
+                       numel(face_position) >= 3 && ...
+                       all(isfinite(face_position(1:3))) && ...
+                       (face_position(3) ~= 0);
 
             if ~has_face
-                % Red boundary box (participant not visible to the tracker)
                 obj.draw_boundary_rect(obj.RED);
 
-                % Yellow "best range" circle
                 Screen('FrameOval', obj.window, double(obj.YELLOW), ...
                     double(obj.oval_rect(obj.SCREEN_CENTER_X, obj.SCREEN_CENTER_Y, obj.BEST_RANGE_R)), ...
                     double(obj.LINE_THICK_BEST));
 
-                % Instruction: move head to the centre of the box
                 obj.draw_text_centered_at( ...
                     obj.config.instruction_head_center, ...
                     obj.SCREEN_CENTER_X, ...
@@ -769,60 +854,38 @@ classdef CalibrationGraphics < handle
                 return;
             end
 
-            % ----------------------------------------------------------
             % Face-to-screen projection
-            % ----------------------------------------------------------
-            if obj.config.active_eye == -1 || strcmp(obj.config.active_eye, 'left')
+            if double(obj.config.active_eye) == -1
                 face_x_offset = 32.0;
-            elseif obj.config.active_eye == 1 || strcmp(obj.config.active_eye, 'right')
+            elseif double(obj.config.active_eye) == 1
                 face_x_offset = -32.0;
             else
                 face_x_offset = 0.0;
             end
 
-            face_px_x = obj.SCREEN_CENTER_X + (face_position(1) - 172.08 + face_x_offset) * obj.SCALE_X;
+            face_px_x = obj.SCREEN_CENTER_X + (double(face_position(1)) - 172.08 + face_x_offset) * obj.SCALE_X;
 
-            % y offset depends on hardware: 200 Hz sensor uses a different
-            % vertical reference. Matches Python: 110 for 200 Hz, 130 otherwise.
-            if obj.config.sampling_rate == 200
+            if double(obj.config.sampling_rate) == 200
                 y_offset = 110.0;
             else
                 y_offset = 130.0;
             end
-            face_px_y = obj.SCREEN_CENTER_Y + (face_position(2) - y_offset) * obj.SCALE_Y;
+            face_px_y = obj.SCREEN_CENTER_Y + (double(face_position(2)) - y_offset) * obj.SCALE_Y;
+            face_mm_z = double(face_position(3));
 
-            face_mm_z = face_position(3);
-
-            % ----------------------------------------------------------
-            % Colour: red outside safe z-range, green→red gradient inside
-            % ----------------------------------------------------------
             instruction_text = '';
-
             if face_mm_z > obj.Z_SAFE_MAX || face_mm_z < obj.Z_SAFE_MIN
-                face_rgb = obj.RED;
                 if face_mm_z > obj.Z_SAFE_MAX
                     instruction_text = obj.config.instruction_face_far;
                 else
                     instruction_text = obj.config.instruction_face_near;
                 end
-            else
-                ratio = min(abs(face_mm_z - obj.Z_OPTIMAL_BASE) / 100.0, 1.0);
-                face_rgb = [ ...
-                    int32(obj.RED(1) * ratio + obj.GREEN(1) * (1 - ratio)), ...
-                    int32(obj.RED(2) * ratio + obj.GREEN(2) * (1 - ratio)), ...
-                    0 ];
             end
 
-            % ----------------------------------------------------------
-            % Face circle radius scales with distance from optimal z
-            % ----------------------------------------------------------
             face_radius = max(obj.BEST_RANGE_R + ...
                               (face_mm_z - obj.Z_OPTIMAL_BASE) * obj.K_Z_RADIUS, ...
                               obj.MIN_FACE_R);
 
-            % ----------------------------------------------------------
-            % Inside boundary? (distance from centre + radius <= BOUNDARY_R)
-            % ----------------------------------------------------------
             dx = face_px_x - obj.SCREEN_CENTER_X;
             dy = face_px_y - obj.SCREEN_CENTER_Y;
             is_inside_bound = (sqrt(dx^2 + dy^2) + face_radius) <= obj.BOUNDARY_R;
@@ -837,33 +900,26 @@ classdef CalibrationGraphics < handle
                 bound_color = obj.RED;
             end
 
-            % ----------------------------------------------------------
-            % Draw: boundary, face image, best-range circle, instruction
-            % ----------------------------------------------------------
             obj.draw_boundary_rect(bound_color);
 
+            r_size = round(face_radius * 3);
             if face_mm_z > obj.Z_SAFE_MAX || face_mm_z < obj.Z_SAFE_MIN || ~is_inside_bound
-                face_img_path = fullfile(obj.currentFolder, 'asset', 'frowning-face.png');
+                obj.draw_face_texture(obj.frowning_face_tex, ...
+                    face_px_x - r_size / 2.0, face_px_y - r_size / 2.0, r_size, r_size);
             else
-                face_img_path = fullfile(obj.currentFolder, 'asset', 'smiling-face.png');
+                obj.draw_face_texture(obj.smiling_face_tex, ...
+                    face_px_x - r_size / 2.0, face_px_y - r_size / 2.0, r_size, r_size);
             end
 
-            r_size = round(face_radius * 3);
-            obj.draw_face_image(face_img_path, ...
-                face_px_x - r_size/2, face_px_y - r_size/2, r_size, r_size);
-
-            Screen('FrameOval', obj.window, obj.YELLOW, ...
+            Screen('FrameOval', obj.window, double(obj.YELLOW), ...
                 obj.oval_rect(obj.SCREEN_CENTER_X, obj.SCREEN_CENTER_Y, obj.BEST_RANGE_R), ...
-                obj.LINE_THICK_BEST);
+                double(obj.LINE_THICK_BEST));
 
             if ~isempty(instruction_text)
                 text_y = face_px_y + face_radius + 20;
                 obj.draw_text_centered_at(instruction_text, face_px_x, text_y);
             end
 
-            % ----------------------------------------------------------
-            % Hands-free auto-advance
-            % ----------------------------------------------------------
             if obj.hands_free
                 in_zone = (obj.Z_SAFE_MIN <= face_mm_z && face_mm_z <= obj.Z_SAFE_MAX && ...
                            is_inside_bound);
@@ -890,18 +946,19 @@ classdef CalibrationGraphics < handle
             end
         end
 
-
         function draw_text_center(obj, text)
-            lines = strsplit(text, '\n');
-            total_height = length(lines) * 40;
-            start_y = double(obj.config.screen_height_pix/2 - total_height/2);
+            lines = strsplit(char(text), '\n');
+            total_height = length(lines) * 40.0;
+            winW = double(obj.config.screen_width_pix);
+            winH = double(obj.config.screen_height_pix);
+            start_y = winH / 2.0 - total_height / 2.0;
 
             for i = 1:length(lines)
                 bounds = Screen('TextBounds', obj.window, lines{i});
-                start_x = double(obj.config.screen_width_pix/2 - bounds(3)/2);
+                text_w = double(bounds(3) - bounds(1));
+                start_x = winW / 2.0 - text_w / 2.0;
                 DrawFormattedText(obj.window, lines{i}, ...
-                    start_x,...
-                    start_y + double((i-1)*40), obj.BLACK);
+                    start_x, start_y + (i - 1) * 40.0, obj.BLACK);
             end
         end
 
@@ -917,7 +974,7 @@ classdef CalibrationGraphics < handle
 
                 remaining = ceil(10 - time_elapsed);
                 DrawFormattedText(obj.window, num2str(remaining), ...
-                    'center', double(obj.config.screen_height_pix/2 - 150), obj.BLACK);
+                    'center', double(obj.config.screen_height_pix) / 2.0 - 150.0, obj.BLACK);
             else
                 obj.calibration_preparing = false;
                 obj.phase_calibration = true;
@@ -937,37 +994,45 @@ classdef CalibrationGraphics < handle
                         end
                     end
 
-                    if obj.config.enable_validation_result_saving
-                        calibrationDir = fullfile(pwd, 'calibration', obj.config.session_name);
-                        if ~exist(calibrationDir, 'dir')
-                            mkdir(calibrationDir);
-                        end
-                    end
+                    activeEye = double(obj.config.active_eye);
+                    show_left  = (activeEye ~= 1);
+                    show_right = (activeEye ~= -1);
 
-                    for idx = 1:length(obj.validation_points)
-                        left_samples = obj.validation_left_sample_store{idx};
-                        right_samples = obj.validation_right_sample_store{idx};
-                        left_distances = obj.validation_left_eye_distance_store{idx};
+                    n_val = size(obj.validation_points, 1);
+                    summary = repmat(struct('target', [], 'left_error_deg', NaN, 'right_error_deg', NaN), 1, n_val);
+
+                    for idx = 1:n_val
+                        left_samples    = obj.validation_left_sample_store{idx};
+                        right_samples   = obj.validation_right_sample_store{idx};
+                        left_distances  = obj.validation_left_eye_distance_store{idx};
                         right_distances = obj.validation_right_eye_distance_store{idx};
-                        ground_truth = obj.validation_points(idx, :);
+                        ground_truth    = obj.validation_points(idx, :);
+                        summary(idx).target = ground_truth;
 
-                        if ~isempty(left_samples)
+                        if show_left && ~isempty(left_samples)
                             res = obj.calculator.calculate_error_by_sliding_window(...
                                 ground_truth, left_samples, left_distances);
-                            if ~isempty(res)
+                            if ~isempty(res.min_error) && isfinite(res.min_error)
+                                summary(idx).left_error_deg = res.min_error;
                                 obj.draw_error_line(res.gt_point, res.min_error_es_point, obj.CRIMSON);
                                 obj.draw_error_text(res.min_error, ground_truth, true);
                             end
                         end
 
-                        if ~isempty(right_samples)
+                        if show_right && ~isempty(right_samples)
                             res = obj.calculator.calculate_error_by_sliding_window(...
                                 ground_truth, right_samples, right_distances);
-                            if ~isempty(res)
-                                obj.draw_error_line(ground_truth, res.min_error_es_point, obj.CRIMSON);
+                            if ~isempty(res.min_error) && isfinite(res.min_error)
+                                summary(idx).right_error_deg = res.min_error;
+                                obj.draw_error_line(ground_truth, res.min_error_es_point, obj.CORAL);
                                 obj.draw_error_text(res.min_error, ground_truth, false);
                             end
                         end
+                    end
+
+                    if obj.config.enable_validation_result_saving && ~obj.validation_result_saved
+                        obj.save_validation_summary(summary);
+                        obj.validation_result_saved = true;
                     end
 
                     obj.draw_legend();
@@ -989,29 +1054,36 @@ classdef CalibrationGraphics < handle
                         obj.n_validation = obj.n_validation + 1;
                     end
                 else
-                    point = obj.validation_points(obj.calibration_drawing_list(end), :);
+                    pt_idx = obj.calibration_drawing_list(end);
+                    point = obj.validation_points(pt_idx, :);
                     obj.draw_animation(point, time_elapsed);
 
-                    [status, left_sample, right_sample, ts] = estimateGaze(obj.tracker);
+                    [~, left_sample, right_sample, ~, ~] = estimateGaze(obj.tracker);
 
                     if time_elapsed > 0 && time_elapsed <= 1.5
-                        left_gaze = [left_sample(1)*double(obj.config.screen_width_pix/1920), ...
-                            left_sample(2)*double(obj.config.screen_height_pix/1080)];
-                        right_gaze = [right_sample(1)*double(obj.config.screen_width_pix/1920), ...
-                            right_sample(2)*double(obj.config.screen_height_pix/1080)];
+                        scale_x = double(obj.config.screen_width_pix) / 1920.0;
+                        scale_y = double(obj.config.screen_height_pix) / 1080.0;
 
-                        if left_sample(14) == 1
-                            obj.validation_left_sample_store{obj.calibration_drawing_list(end)} = ...
-                                [obj.validation_left_sample_store{obj.calibration_drawing_list(end)}; left_gaze];
-                            obj.validation_left_eye_distance_store{obj.calibration_drawing_list(end)} = ...
-                                [obj.validation_left_eye_distance_store{obj.calibration_drawing_list(end)}; abs(left_sample(6))/10];
+                        if numel(left_sample) >= 14 && left_sample(14) == 1 && ...
+                           isfinite(left_sample(1)) && isfinite(left_sample(2)) && ...
+                           isfinite(left_sample(6)) && abs(left_sample(6)) > 0
+                            left_gaze = [double(left_sample(1)) * scale_x, ...
+                                         double(left_sample(2)) * scale_y];
+                            obj.validation_left_sample_store{pt_idx} = ...
+                                [obj.validation_left_sample_store{pt_idx}; left_gaze];
+                            obj.validation_left_eye_distance_store{pt_idx} = ...
+                                [obj.validation_left_eye_distance_store{pt_idx}; abs(double(left_sample(6))) / 10.0];
                         end
 
-                        if right_sample(14) == 1
-                            obj.validation_right_sample_store{obj.calibration_drawing_list(end)} = ...
-                                [obj.validation_right_sample_store{obj.calibration_drawing_list(end)}; right_gaze];
-                            obj.validation_right_eye_distance_store{obj.calibration_drawing_list(end)} = ...
-                                [obj.validation_right_eye_distance_store{obj.calibration_drawing_list(end)}; abs(right_sample(6))/10];
+                        if numel(right_sample) >= 14 && right_sample(14) == 1 && ...
+                           isfinite(right_sample(1)) && isfinite(right_sample(2)) && ...
+                           isfinite(right_sample(6)) && abs(right_sample(6)) > 0
+                            right_gaze = [double(right_sample(1)) * scale_x, ...
+                                          double(right_sample(2)) * scale_y];
+                            obj.validation_right_sample_store{pt_idx} = ...
+                                [obj.validation_right_sample_store{pt_idx}; right_gaze];
+                            obj.validation_right_eye_distance_store{pt_idx} = ...
+                                [obj.validation_right_eye_distance_store{pt_idx}; abs(double(right_sample(6))) / 10.0];
                         end
                     end
                 end
@@ -1019,32 +1091,48 @@ classdef CalibrationGraphics < handle
         end
 
         function repeat_calibration_point(obj)
+            activeEye = double(obj.config.active_eye);
+            check_left  = (activeEye ~= 1);
+            check_right = (activeEye ~= -1);
+
             for idx = 1:size(obj.validation_points, 1)
-                left_samples = obj.validation_left_sample_store{idx};
+                left_samples  = obj.validation_left_sample_store{idx};
                 right_samples = obj.validation_right_sample_store{idx};
 
-                if length(left_samples) <= 5 || length(right_samples) <= 5
+                need_repeat = false;
+
+                if check_left
+                    if size(left_samples, 1) < 5
+                        need_repeat = true;
+                    else
+                        left_res = obj.calculator.calculate_error_by_sliding_window(...
+                            obj.validation_points(idx, :), left_samples, ...
+                            obj.validation_left_eye_distance_store{idx});
+                        if isempty(left_res.min_error) || left_res.min_error > obj.error_threshold
+                            need_repeat = true;
+                        end
+                    end
+                end
+
+                if ~need_repeat && check_right
+                    if size(right_samples, 1) < 5
+                        need_repeat = true;
+                    else
+                        right_res = obj.calculator.calculate_error_by_sliding_window(...
+                            obj.validation_points(idx, :), right_samples, ...
+                            obj.validation_right_eye_distance_store{idx});
+                        if isempty(right_res.min_error) || right_res.min_error > obj.error_threshold
+                            need_repeat = true;
+                        end
+                    end
+                end
+
+                if need_repeat
                     obj.validation_left_sample_store{idx} = [];
                     obj.validation_left_eye_distance_store{idx} = [];
                     obj.validation_right_sample_store{idx} = [];
                     obj.validation_right_eye_distance_store{idx} = [];
                     obj.calibration_drawing_list = [obj.calibration_drawing_list, idx];
-                else
-                    left_res = obj.calculator.calculate_error_by_sliding_window(...
-                        obj.validation_points(idx, :), left_samples, ...
-                        obj.validation_left_eye_distance_store{idx});
-                    right_res = obj.calculator.calculate_error_by_sliding_window(...
-                        obj.validation_points(idx, :), right_samples, ...
-                        obj.validation_right_eye_distance_store{idx});
-
-                    if left_res.min_error > obj.error_threshold || ...
-                            right_res.min_error > obj.error_threshold
-                        obj.validation_left_sample_store{idx} = [];
-                        obj.validation_left_eye_distance_store{idx} = [];
-                        obj.validation_right_sample_store{idx} = [];
-                        obj.validation_right_eye_distance_store{idx} = [];
-                        obj.calibration_drawing_list = [obj.calibration_drawing_list, idx];
-                    end
                 end
             end
 
@@ -1069,13 +1157,13 @@ classdef CalibrationGraphics < handle
             left_rect = [
                 double(obj.previewer_positions.left(1)), ...
                 double(obj.previewer_positions.left(2)), ...
-                double(obj.previewer_positions.left(1) + obj.previewer_size(1)), ...
-                double(obj.previewer_positions.left(2) + obj.previewer_size(2))];
+                double(obj.previewer_positions.left(1)) + double(obj.previewer_size(1)), ...
+                double(obj.previewer_positions.left(2)) + double(obj.previewer_size(2))];
             right_rect = [
                 double(obj.previewer_positions.right(1)), ...
                 double(obj.previewer_positions.right(2)), ...
-                double(obj.previewer_positions.right(1) + obj.previewer_size(1)), ...
-                double(obj.previewer_positions.right(2) + obj.previewer_size(2))];
+                double(obj.previewer_positions.right(1)) + double(obj.previewer_size(1)), ...
+                double(obj.previewer_positions.right(2)) + double(obj.previewer_size(2))];
 
             Screen('DrawTexture', obj.window, left_tex, [], left_rect);
             Screen('DrawTexture', obj.window, right_tex, [], right_rect);
@@ -1085,18 +1173,11 @@ classdef CalibrationGraphics < handle
 
         function playBeepSound(obj)
             try
-                wavFile = fullfile(fileparts(mfilename('fullpath')), 'asset', 'beep.wav');
-                if exist(wavFile, 'file')
-                    [y, fs] = audioread(wavFile);
-                    sound(y, fs);
-                else
-                    fs = 8000;
-                    t = 0:1/fs:0.2;
-                    y = 0.5 * sin(2*pi*1000*t);
-                    sound(y, fs);
+                if ~isempty(obj.beep_y)
+                    sound(obj.beep_y, obj.beep_fs);
                 end
             catch ME
-                warning('Sound playback failed: %s', ME.message);
+                warning('CalibrationGraphics:soundFailed', 'Sound playback failed: %s', ME.message);
             end
         end
 
@@ -1115,45 +1196,134 @@ classdef CalibrationGraphics < handle
             Screen('FrameRect', obj.window, double(color), rect, double(obj.LINE_THICK_BOUND));
         end
 
-        function draw_face_image(obj, img_path, x, y, w, h)
-            %DRAW_FACE_IMAGE  Load and blit a face image at the given rect.
-            if ~exist(img_path, 'file')
+        function draw_face_texture(obj, tex, x, y, w, h)
+            %DRAW_FACE_TEXTURE  Draw a preloaded face feedback texture without allocating per frame.
+            if isempty(tex)
                 return;
             end
             try
-                [face_img, ~, alpha] = imread(img_path);
-                if size(face_img, 3) == 3 && ~isempty(alpha)
-                    face_img(:,:,4) = alpha;
-                end
-                tex = Screen('MakeTexture', obj.window, face_img);
                 destRect = double([x, y, x + w, y + h]);
                 Screen('DrawTexture', obj.window, tex, [], destRect);
-                % Do NOT close the texture here. Closing it mid-frame is what was
-                % causing the "Invalid Window (or Texture) Index" cascade on the
-                % following FrameOval call. Let PTB manage the texture lifetime.
             catch ME
-                warning('draw_face_image failed: %s', ME.message);
+                warning('CalibrationGraphics:drawFaceFailed', 'draw_face_texture failed: %s', ME.message);
+            end
+        end
+
+        function draw_face_image(obj, img_path, x, y, w, h)
+            %DRAW_FACE_IMAGE  Backward-compatible face drawing using cached textures where possible.
+            if contains(img_path, 'smiling-face') && ~isempty(obj.smiling_face_tex)
+                obj.draw_face_texture(obj.smiling_face_tex, x, y, w, h);
+                return;
+            elseif contains(img_path, 'frowning-face') && ~isempty(obj.frowning_face_tex)
+                obj.draw_face_texture(obj.frowning_face_tex, x, y, w, h);
+                return;
+            end
+
+            tex = obj.make_rgba_texture(img_path);
+            if isempty(tex)
+                return;
+            end
+            try
+                destRect = double([x, y, x + w, y + h]);
+                Screen('DrawTexture', obj.window, tex, [], destRect);
+            catch ME
+                warning('CalibrationGraphics:drawFaceFailed', 'draw_face_image failed: %s', ME.message);
+            end
+            try
+                Screen('Close', tex);
+            catch
             end
         end
 
         function draw_text_centered_at(obj, text, cx, cy)
             %DRAW_TEXT_CENTERED_AT  Draw a single line of text centred at (cx, cy).
             Screen('TextSize', obj.window, obj.font_size);
-            try
-                text = char(text);
-            catch
-                text = unicode2native(text, 'UTF-8');
-            end
+            text = char(text);
             bounds = Screen('TextBounds', obj.window, text);
-            text_w = double(bounds(3));
-            text_h = double(bounds(4));
+            text_w = double(bounds(3) - bounds(1));
+            text_h = double(bounds(4) - bounds(2));
             DrawFormattedText(obj.window, text, ...
-                double(cx - text_w/2), double(cy - text_h/2), obj.BLACK);
+                double(cx) - text_w / 2.0, double(cy) - text_h / 2.0, obj.BLACK);
         end
 
         function clearCalibrationSceen(obj)
-            Screen('FillRect', obj.window, [255 255 255]);
+            Screen('FillRect', obj.window, obj.bg_color);
             Screen('Flip', obj.window);
+        end
+    end
+
+    methods (Access = private)
+        function tex = make_rgba_texture(obj, img_path)
+            tex = [];
+            if isempty(img_path) || ~exist(img_path, 'file')
+                return;
+            end
+            try
+                [img, ~, alpha] = imread(img_path);
+                if size(img, 3) == 3 && ~isempty(alpha)
+                    img(:, :, 4) = alpha;
+                end
+                tex = Screen('MakeTexture', obj.window, img);
+            catch ME
+                warning('CalibrationGraphics:loadTextureFailed', ...
+                    'Could not load texture "%s": %s', img_path, ME.message);
+            end
+        end
+
+        function ensure_previewer_started(obj)
+            if obj.config.face_previewing && ~obj.previewer_started
+                try
+                    statusInit = facePreviewerInit(obj.tracker, '127.0.0.1', 5000);
+                    if statusInit == 0
+                        statusStart = facePreviewerStart(obj.tracker);
+                        obj.previewer_started = (statusStart == 0);
+                    end
+                catch ME
+                    warning('CalibrationGraphics:previewerStartFailed', ...
+                        'Failed to start face previewer: %s', ME.message);
+                end
+            end
+        end
+
+        function stop_previewer_if_running(obj)
+            if obj.previewer_started
+                try
+                    facePreviewerStop(obj.tracker);
+                catch
+                end
+                obj.previewer_started = false;
+            end
+        end
+
+        function save_validation_summary(obj, summary)
+            try
+                sessName = char(obj.config.session_name);
+                if isempty(strtrim(sessName))
+                    sessName = 'default_session';
+                end
+                calibrationDir = fullfile(pwd, 'calibration', sessName);
+                if ~exist(calibrationDir, 'dir')
+                    mkdir(calibrationDir);
+                end
+                outFile = fullfile(calibrationDir, ...
+                    sprintf('validation_%s.json', char(datetime('now', 'Format', 'yyyyMMdd_HHmmss'))));
+                payload = struct( ...
+                    'session_name', sessName, ...
+                    'cali_mode', double(obj.config.cali_mode), ...
+                    'active_eye', double(obj.config.active_eye), ...
+                    'screen_width_pix', double(obj.config.screen_width_pix), ...
+                    'screen_height_pix', double(obj.config.screen_height_pix), ...
+                    'points', summary);
+                fid = fopen(outFile, 'w');
+                if fid ~= -1
+                    c = onCleanup(@() fclose(fid));
+                    fprintf(fid, '%s', jsonencode(payload));
+                    clear c;
+                end
+            catch ME
+                warning('CalibrationGraphics:saveValidationFailed', ...
+                    'Could not save validation result: %s', ME.message);
+            end
         end
     end
 end

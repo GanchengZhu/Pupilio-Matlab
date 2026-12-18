@@ -64,13 +64,16 @@ function [success, leftGaze, rightGaze, binoGaze] = getCurrentGaze(trackerHandle
     binoGaze = [NaN, NaN, NaN];
     
     % Validate input
-    if nargin < 1 || ~isfield(trackerHandler, 'libName') || ...
+    if nargin < 1 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName') || ...
        ~isfield(trackerHandler, 'isInitialized') || ~trackerHandler.isInitialized
-        error('Invalid or uninitialized tracker handle');
+        error('getCurrentGaze:invalidInput', 'Invalid or uninitialized tracker handle');
     end
     
-    LIB_NAME = trackerHandler.libName;
-    SUCCESS_CODE = 0; % Assuming 0 indicates success
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        error('getCurrentGaze:libraryNotLoaded', 'Library %s is not loaded', LIB_NAME);
+    end
+    SUCCESS_CODE = 0;
     
     try
         % Prepare output buffers (x,y coordinates for each gaze, & valid)

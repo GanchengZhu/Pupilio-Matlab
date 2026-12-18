@@ -38,6 +38,9 @@
 % --------------------------------------------------------------------------
 
 function supported_sr = querySupportSamplingRate(trackerHandler)
+    if nargin < 1 || isempty(trackerHandler)
+        error('querySupportSamplingRate:invalidInput', 'Tracker handle or library name is required.');
+    end
     [s_c, camera_mode, ~, ~] = getCameraMode(trackerHandler);
     if s_c
         if camera_mode == 1

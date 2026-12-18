@@ -5,6 +5,7 @@
 
 function video_viewing_task()
 
+tracker = [];
 try
     %% 1. Participant Information Input (GUI)
     prompt = {'Participant ID (name):', 'Age (years):', 'Gender (male/female):', ...
@@ -36,11 +37,21 @@ try
     % Save participant info as JSON
     json_str = jsonencode(participant_info);
     fid = fopen(fullfile(subj_folder, 'subj_info.json'), 'w');
-    fprintf(fid, '%s', json_str);
-    fclose(fid);
+    if fid ~= -1
+        c = onCleanup(@() fclose(fid));
+        fprintf(fid, '%s', json_str);
+        clear c;
+    else
+        warning('Could not write participant info JSON to %s', subj_folder);
+    end
     
     %% 2. Video Selection (list all videos in 'video' folder)
-    video_dir = 'video';
+    scriptDir = fileparts(mfilename('fullpath'));
+    if isempty(scriptDir)
+        video_dir = 'video';
+    else
+        video_dir = fullfile(scriptDir, 'video');
+    end
     if ~exist(video_dir, 'dir')
         error('Video folder "%s" not found.', video_dir);
     end
@@ -80,9 +91,10 @@ try
     createSession(tracker, 'video_viewing');
     
     %% 5. Setup Psychtoolbox Display
-    PsychDefaultSetup(2);
     Screen('Preference', 'SkipSyncTests', 1);
     Screen('Preference', 'Verbosity', 0);
+    PsychDefaultSetup(2);
+    KbName('UnifyKeyNames');
     screenNum = max(Screen('Screens'));
     [window, windowRect] = Screen('OpenWindow', screenNum, [128 128 128]);
     
@@ -156,36 +168,35 @@ try
             
             % ---- Draw gaze cursors (left red "L", right blue "R") ----
             if show_gaze
-                [gazeSuccess, left, right, ~] = estimateGaze(tracker);
-                if gazeSuccess
-                    % Left eye. Only finite/NaN checks — the cursor is
-                    % drawn at the raw gaze coordinates even when they fall
-                    % outside the display, since off-screen gaze is a valid
-                    % measurement.
-                    lx = double(left(1));  ly = double(left(2));
-                    leftValid = isfinite(lx) && isfinite(ly) && ~any(isnan([lx, ly]));
+                [~, left, right, ~, ~] = estimateGaze(tracker);
+                % Left eye. Only validity & finite checks -- off-screen gaze is valid.
+                lx = double(left(1));  ly = double(left(2));
+                leftValid = (numel(left) >= 14 && left(14) == 1) && isfinite(lx) && isfinite(ly);
 
-                    % Right eye.
-                    rx = double(right(1)); ry = double(right(2));
-                    rightValid = isfinite(rx) && isfinite(ry) && ~any(isnan([rx, ry]));
+                % Right eye.
+                rx = double(right(1)); ry = double(right(2));
+                rightValid = (numel(right) >= 14 && right(14) == 1) && isfinite(rx) && isfinite(ry);
 
-                    % Draw left cursor (red) + "L"
-                    if leftValid
-                        rect = [lx - gazeRadius, ly - gazeRadius, ...
-                                lx + gazeRadius, ly + gazeRadius];
-                        Screen('FrameOval', window, leftEyeColor, rect, gazeLineWidth);
-                        [~, ~, tw, th] = Screen('TextBounds', window, 'L');
-                        Screen('DrawText', window, 'L', lx - tw/2, ly - th/2, leftEyeColor);
-                    end
+                % Draw left cursor (red) + "L"
+                if leftValid
+                    rect = [lx - gazeRadius, ly - gazeRadius, ...
+                            lx + gazeRadius, ly + gazeRadius];
+                    Screen('FrameOval', window, leftEyeColor, rect, gazeLineWidth);
+                    bounds = Screen('TextBounds', window, 'L');
+                    tw = bounds(3) - bounds(1);
+                    th = bounds(4) - bounds(2);
+                    Screen('DrawText', window, 'L', lx - tw/2, ly - th/2, leftEyeColor);
+                end
 
-                    % Draw right cursor (blue) + "R"
-                    if rightValid
-                        rect = [rx - gazeRadius, ry - gazeRadius, ...
-                                rx + gazeRadius, ry + gazeRadius];
-                        Screen('FrameOval', window, rightEyeColor, rect, gazeLineWidth);
-                        [~, ~, tw, th] = Screen('TextBounds', window, 'R');
-                        Screen('DrawText', window, 'R', rx - tw/2, ry - th/2, rightEyeColor);
-                    end
+                % Draw right cursor (blue) + "R"
+                if rightValid
+                    rect = [rx - gazeRadius, ry - gazeRadius, ...
+                            rx + gazeRadius, ry + gazeRadius];
+                    Screen('FrameOval', window, rightEyeColor, rect, gazeLineWidth);
+                    bounds = Screen('TextBounds', window, 'R');
+                    tw = bounds(3) - bounds(1);
+                    th = bounds(4) - bounds(2);
+                    Screen('DrawText', window, 'R', rx - tw/2, ry - th/2, rightEyeColor);
                 end
             end
             
@@ -223,9 +234,18 @@ catch ME
 end
 
 %% 11. Cleanup
-try
-    releaseTracker(tracker);
-catch
+if ~isempty(tracker)
+    try
+        [ok, isSampling] = getSamplingStatus(tracker);
+        if ok && isSampling
+            stopSampling(tracker);
+        end
+    catch
+    end
+    try
+        releaseTracker(tracker);
+    catch
+    end
 end
 try
     sca;

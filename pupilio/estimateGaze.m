@@ -7,12 +7,15 @@ function [success, leftGaze, rightGaze, binoGaze, timestamp] = estimateGaze(trac
     binoGaze = NaN(1, 10);
     timestamp = int64(0);
     
-    if nargin < 1 || ~isfield(trackerHandler, 'libName') || ...
+    if nargin < 1 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName') || ...
        ~isfield(trackerHandler, 'isInitialized') || ~trackerHandler.isInitialized
-        error('Invalid or uninitialized tracker handle');
+        error('estimateGaze:invalidInput', 'Invalid or uninitialized tracker handle');
     end
     
-    LIB_NAME = trackerHandler.libName;
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        error('estimateGaze:libraryNotLoaded', 'Library %s is not loaded', LIB_NAME);
+    end
     SUCCESS_CODE = 0;
     
     try

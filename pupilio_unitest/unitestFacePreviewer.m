@@ -42,13 +42,13 @@ try
     % Create image placeholders for faster updates
     subplot(1,2,1);
     himgL = imshow(zeros(previewer_size, 'uint8'));
-    title('Right CAM');
-    axR = gca;
+    title('Left CAM');
+    axL = gca;
     
     subplot(1,2,2);
     himgR = imshow(zeros(previewer_size, 'uint8'));
-    title('Left CAM');
-    axL = gca;
+    title('Right CAM');
+    axR = gca;
     
     colormap(gray);
     
@@ -69,28 +69,26 @@ try
             tic_frame = tic;
             
             % Get new frame
-            % [status, imgL, imgR] = facePreviewerGetImages(tracker);
             [imgL, imgR] = getPreviewImages(tracker);
 
-            % if ~status
-                % Process and display images
-            try
-                % Resize and update images
-                set(himgR, 'CData', imresize(imgR, previewer_size));
-                set(himgL, 'CData', imresize(imgL, previewer_size));
-                
-                % Update titles with frame rate info
-                elapsed_str = sprintf('Time: %.1f/%.1fs', current_time, duration_sec);
-                title(axR, {'Right Eye', elapsed_str});
-                title(axL, {'Left Eye', elapsed_str});
-                
-                drawnow limitrate; % Optimized display update
-                
-                frame_count = frame_count + 1;
-            catch ME
-                fprintf('Frame %d error: %s\n', frame_count, ME.message);
+            if ~isempty(imgL) && ~isempty(imgR)
+                try
+                    % Resize and update images
+                    set(himgL, 'CData', imresize(imgL, previewer_size));
+                    set(himgR, 'CData', imresize(imgR, previewer_size));
+                    
+                    % Update titles with frame rate info
+                    elapsed_str = sprintf('Time: %.1f/%.1fs', current_time, duration_sec);
+                    title(axL, {'Left CAM', elapsed_str});
+                    title(axR, {'Right CAM', elapsed_str});
+                    
+                    drawnow limitrate; % Optimized display update
+                    
+                    frame_count = frame_count + 1;
+                catch ME
+                    fprintf('Frame %d error: %s\n', frame_count, ME.message);
+                end
             end
-            % end
             
             last_update = current_time;
             frame_time = toc(tic_frame);
@@ -122,7 +120,7 @@ try
     fprintf('Stopping preview...\n');
     facePreviewerStop(tracker);
     releaseTracker(tracker);
-    if ishandle(fig)
+    if exist('fig', 'var') && ishandle(fig)
         close(fig);
     end
 catch

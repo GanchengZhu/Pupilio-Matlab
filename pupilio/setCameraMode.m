@@ -1,43 +1,47 @@
-function [success] = setCameraMode(libName, mode)
+function [success] = setCameraMode(libNameOrTracker, mode)
+%SETCAMERAMODE Set camera operating mode before pupil_io_init.
+%   success = setCameraMode(trackerHandler, mode)
+%   success = setCameraMode(libName, mode)
+
     success = false;
     
     if nargin < 2
-        error('Camera mode must be specified');
+        error('setCameraMode:invalidInput', 'Tracker handle/library name and camera mode must be specified.');
     end
     
-    if nargin < 1 || isempty(libName)
-        error('Library name must be specified');
+    if isempty(libNameOrTracker)
+        error('setCameraMode:invalidInput', 'Tracker handle or library name must be non-empty.');
     end
-    libName = 'PupilioET';
+
+    if isstruct(libNameOrTracker) && isfield(libNameOrTracker, 'libName')
+        libName = char(libNameOrTracker.libName);
+    elseif ischar(libNameOrTracker) || isstring(libNameOrTracker)
+        libName = char(libNameOrTracker);
+    else
+        error('setCameraMode:invalidInput', 'First argument must be a tracker struct with libName or a library name string.');
+    end
+
+    if ~libisloaded(libName)
+        fprintf('[%s] setCameraMode: Library is not loaded.\n', libName);
+        return;
+    end
 
     SUCCESS_CODE = 0;
     
     try
-        % Try passing mode as integer directly
-        status = calllib(libName, 'pupil_io_set_camera_mode', int32(mode));
+        modePtr = libpointer('int32Ptr', int32(mode));
+        status = calllib(libName, 'pupil_io_set_camera_mode', modePtr);
+        clear modePtr;
         
         if status == SUCCESS_CODE
             success = true;
-            fprintf('[PupilioET] Successfully set camera mode to %d\n', mode);
+            fprintf('[%s] Successfully set camera mode to %d\n', libName, int32(mode));
         else
-            fprintf('[PupilioET] Failed with status %d\n', status);
-            
-            % Try with pointer as fallback
-            try
-                fprintf('setCameraMode: Trying with pointer...\n');
-                modePtr = libpointer('int32Ptr', int32(mode));
-                status = calllib(libName, 'pupil_io_set_camera_mode', modePtr);
-                
-                if status == SUCCESS_CODE
-                    success = true;
-                    fprintf('setCameraMode: Successfully set camera mode to %d (via pointer)\n', mode);
-                else
-                    fprintf('setCameraMode: Failed with status %d (via pointer)\n', status);
-                end
-                
-                clear modePtr;
-            catch ME2
-                fprintf('setCameraMode: Pointer method also failed: %s\n', ME2.message);
+            detail = getLastError(libName);
+            if ~isempty(detail)
+                fprintf('[%s] setCameraMode(%d) failed with status %d: %s\n', libName, int32(mode), status, detail);
+            else
+                fprintf('[%s] setCameraMode(%d) failed with status %d (%s)\n', libName, int32(mode), status, interpretStatus(status));
             end
         end
         

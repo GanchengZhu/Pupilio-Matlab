@@ -3,57 +3,59 @@ function success = sendTrigger(trackerHandler, triggerCode)
 %   success = sendTrigger(trackerHandler, triggerCode)
 %
 %   Input:
-%       trackerHandler - Struct returned by initializePupilioinitializeTracker
-%       triggerCode  - Unsigned 64-bit integer trigger code (0-256)
+%       trackerHandler - Struct returned by initializeTracker
+%       triggerCode    - Non-negative integer trigger code (uint64)
 %   Output:
-%       success      - True if trigger was successfully sent (logical)
+%       success        - True if trigger was successfully sent (logical)
 %
 %   Example:
 %       % Send event marker for trial start (code 10)
-%       success = sendTrigger(tracker, uint64(10));
+%       success = sendTrigger(tracker, 10);
 %       if ~success
 %           warning('Trigger failed to send');
 %       end
 
-    % Initialize output
     success = false;
     
-    % Validate input
     if nargin < 2
-        error('Both trackerHandler and triggerCode must be provided');
+        error('sendTrigger:invalidInput', 'Both trackerHandler and triggerCode must be provided.');
     end
     
-    if ~isfield(trackerHandler, 'libName') || ...
+    if ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName') || ...
        ~isfield(trackerHandler, 'isInitialized') || ~trackerHandler.isInitialized
-        error('Invalid or uninitialized tracker handle');
+        error('sendTrigger:notInitialized', 'Invalid or uninitialized tracker handle.');
     end
-    
-    if ~isa(triggerCode, 'uint64')
-        try
-            triggerCode = uint64(triggerCode);
-        catch
-            error('triggerCode must be convertible to uint64 (0-18446744073709551615)');
-        end
+
+    if ~isnumeric(triggerCode) || ~isscalar(triggerCode) || ~isfinite(triggerCode) || ...
+       triggerCode < 0 || triggerCode ~= floor(triggerCode)
+        error('sendTrigger:invalidCode', 'triggerCode must be a finite non-negative integer scalar.');
     end
+    triggerCode = uint64(triggerCode);
     
-    LIB_NAME = trackerHandler.libName;
-    SUCCESS_CODE = 0; % Assuming 0 indicates success
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        error('sendTrigger:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
+    end
+
+    SUCCESS_CODE = 0;
     
     try
-        % Call the DLL function
         status = calllib(LIB_NAME, 'pupil_io_send_trigger', triggerCode);
         
-        % Check result
         if status == SUCCESS_CODE
             success = true;
         else
-            warning('Trigger sending failed with status: %d', status);
+            detail = getLastError(LIB_NAME);
+            if ~isempty(detail)
+                warning('sendTrigger:failed', 'Trigger sending failed (status %d): %s', status, detail);
+            else
+                warning('sendTrigger:failed', 'Trigger sending failed: %s', interpretStatus(status));
+            end
         end
         
     catch ME
         fprintf('Error sending trigger: %s\n', ME.message);
         
-        % Additional error diagnostics
         if contains(ME.message, 'could not find the function')
             disp('> Check if the DLL exports pupil_io_send_trigger');
             disp('> Verify function name spelling matches header file');

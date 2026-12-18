@@ -2,12 +2,16 @@
 .idea/
 .vscode/
 
-# MATLAB temporary and autosave files
+# MATLAB temporary, compiled, and autosave files
 *.asv
 *.m~
 *.mat
+*.mex*
 *.log
+*.zip
 data/
+calibration/
+log_et/
 
 # OS generated files
 .DS_Store

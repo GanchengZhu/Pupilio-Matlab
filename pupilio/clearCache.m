@@ -43,7 +43,7 @@ function success = clearCache(trackerHandler)
 %   success = clearCache(trackerHandler) attempts to clear the tracker's cache
 %
 %   Input:
-%       trackerHandler - Struct returned by initializePupilio containing:
+%       trackerHandler - Struct returned by initializeTracker containing:
 %                       - libName: Name of loaded library
 %                       - isInitialized: Boolean initialization status
 %   Output:
@@ -68,17 +68,19 @@ function success = clearCache(trackerHandler)
     
     % Input validation
     try
-        % Check for required fields in trackerHandler
+        if nargin < 1 || ~isstruct(trackerHandler)
+            error('clearCache:invalidInput', 'trackerHandler must be a valid tracker struct.');
+        end
+
         requiredFields = {'libName', 'isInitialized'};
         missingFields = setdiff(requiredFields, fieldnames(trackerHandler));
         
-        if nargin < 1 || ~isempty(missingFields) || ~trackerHandler.isInitialized
-            errorStruct.identifier = 'clearCache:invalidInput';
-            errorStruct.message = sprintf('Invalid handle. Missing fields: %s', strjoin(missingFields, ', '));
-            error(errorStruct);
+        if ~isempty(missingFields) || ~trackerHandler.isInitialized
+            error('clearCache:invalidInput', ...
+                'Invalid or uninitialized handle. Missing fields: %s', strjoin(missingFields, ', '));
         end
         
-        LIB_NAME = trackerHandler.libName;
+        LIB_NAME = char(trackerHandler.libName);
         
         % Library status check
         if ~libisloaded(LIB_NAME)
@@ -117,7 +119,7 @@ function success = clearCache(trackerHandler)
             case 'clearCache:libraryNotLoaded'
                 fprintf(2, 'LIBRARY ERROR:\n%s\n', ME.message);
                 disp('Suggested fixes:');
-                disp('1. Call initializePupilio first');
+                disp('1. Call initializeTracker first');
                 disp('2. Check library path');
             otherwise
                 fprintf(2, 'OPERATION FAILED:\n%s\n', ME.message);

@@ -1,30 +1,45 @@
-function success = trackerCalibrationInit(trackerHandler)
+function [success, status] = trackerCalibrationInit(trackerHandler)
 % TRACKERCALIBRATIONINIT - Initiates (re)calibration of the eye tracker
 %
 % Input:
 %   trackerHandler - Structure containing tracker interface information
-%                   Must have libName field with DLL name
+%                    (must have libName and isInitialized fields)
 %
-% Output:
-%   success - Boolean indicating if recalibration was initiated successfully
+% Outputs:
+%   success - Logical true if recalibration was initiated successfully (status == 0)
+%   status  - Raw PupilioReturn status code from pupil_io_recalibrate
 %
 % Example:
-%   tracker = struct('libName', 'PUPILIO_DLL');
-%   status = pupil_io_recalibrate(tracker);
+%   [success, status] = trackerCalibrationInit(tracker);
+
+    success = false;
+    status = int32(-1);
 
     % Validate input
-    if ~isfield(trackerHandler, 'libName')
-        error('trackerHandler must contain libName field');
+    if nargin < 1 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName') || ...
+       ~isfield(trackerHandler, 'isInitialized') || ~trackerHandler.isInitialized
+        error('trackerCalibrationInit:invalidInput', 'Valid initialized trackerHandler is required.');
     end
     
-    % Get library name from handler
-    LIB_NAME = trackerHandler.libName;
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        error('trackerCalibrationInit:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
+    end
 
-    % Call the recalibration function
-    success = calllib(LIB_NAME, 'pupil_io_recalibrate');
-    
-    % Convert to logical (if needed)
-    success = logical(success);
+    % Call the recalibration function (0 = PUPILIO_ET_SUCCESS)
+    status = int32(calllib(LIB_NAME, 'pupil_io_recalibrate'));
+    success = (status == 0);
+
+    if ~success
+        detail = getLastError(LIB_NAME);
+        if ~isempty(detail)
+            warning('trackerCalibrationInit:failed', ...
+                '[%s] pupil_io_recalibrate failed with code %d: %s', LIB_NAME, status, detail);
+        else
+            warning('trackerCalibrationInit:failed', ...
+                '[%s] pupil_io_recalibrate failed: %s', LIB_NAME, interpretStatus(status));
+        end
+    end
 end
 
 % Copyright (c) 2025 Hangzhou DeepGaze Science & Technology Ltd.

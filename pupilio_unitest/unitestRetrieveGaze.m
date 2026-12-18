@@ -8,13 +8,15 @@ function [] = unitestRetrieveGaze()
     [sdkVersion, wrapperVersion, ~] = getVersionString(tk);
     fprintf('SDK Version: %s, pupilio Version: %s\n', sdkVersion, wrapperVersion);
 
-    for i=1:100
-        [~, gazeLeft, gazeRight, timestamp] = estimateGaze(tk);
-        fprintf('estimateGaze: %s, left, %s, right, %s\n', timestamp, mat2str(gazeLeft), mat2str(gazeRight));
-        pause(0.01);        
+    for i = 1:100
+        [~, gazeLeft, gazeRight, gazeBino, timestamp] = estimateGaze(tk);
+        fprintf('estimateGaze: ts=%lld, left=%s, right=%s, bino=%s\n', ...
+            timestamp, mat2str(gazeLeft), mat2str(gazeRight), mat2str(gazeBino));
+        pause(0.01);
         
         [~, leftGaze, rightGaze, binoGaze] = getCurrentGaze(tk);
-        fprintf('getCurrentGaze: left, %s, right, %s, bino %s\n',  mat2str(leftGaze), mat2str(rightGaze), mat2str(binoGaze));
+        fprintf('getCurrentGaze: left=%s, right=%s, bino=%s\n', ...
+            mat2str(leftGaze), mat2str(rightGaze), mat2str(binoGaze));
         pause(0.01);
     end
 

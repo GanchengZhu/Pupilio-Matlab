@@ -16,11 +16,11 @@ function [sdkVersion, wrapperVersion, success] = getVersionString(trackerHandler
     wrapperVersion = 'N/A';
     success = false;
     
-    if nargin < 1 || ~isstruct(trackerHandler)
-        error('getVersionString:invalidInput', 'Valid tracker handle required');
+    if nargin < 1 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName')
+        error('getVersionString:invalidInput', 'Valid tracker handle with libName field required');
     end
     
-    LIB_NAME = trackerHandler.libName;
+    LIB_NAME = char(trackerHandler.libName);
     
     if ~libisloaded(LIB_NAME)
         error('getVersionString:libraryNotLoaded', 'Library %s is not loaded', LIB_NAME);
@@ -36,7 +36,7 @@ function [sdkVersion, wrapperVersion, success] = getVersionString(trackerHandler
         end
     catch
         try
-            sdkVersion = calllib(LIB_NAME, 'pupil_io_version');
+            sdkVersion = calllib(LIB_NAME, 'get_version');
             if ~isempty(sdkVersion)
                 success = true;
             else
@@ -114,9 +114,15 @@ function [sdkVersion, wrapperVersion, success] = getVersionString(trackerHandler
             versionFile = fullfile(fileparts(mfilename('fullpath')), 'version.txt');
             if exist(versionFile, 'file')
                 fid = fopen(versionFile, 'r');
-                wrapperVersion = strtrim(fgetl(fid));
-                fclose(fid);
-                versionFound = true;
+                if fid ~= -1
+                    c = onCleanup(@() fclose(fid));
+                    line = fgetl(fid);
+                    if ischar(line)
+                        wrapperVersion = strtrim(line);
+                        versionFound = true;
+                    end
+                    clear c;
+                end
             end
         catch
         end

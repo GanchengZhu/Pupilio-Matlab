@@ -1,18 +1,28 @@
-function [success, status] = startSampling(trackerHandler)
-    if nargin < 1 || isempty(trackerHandler)
-        error('Tracker handler required.');
+function [success, status, trackerHandler] = startSampling(trackerHandler)
+%STARTSAMPLING Start high-frequency eye-tracking data recording.
+%   [success, status, trackerHandler] = startSampling(trackerHandler)
+
+    success = false;
+    status = -1;
+
+    if nargin < 1 || isempty(trackerHandler) || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName')
+        error('startSampling:invalidInput', 'Valid tracker handler required.');
     end
     
     if ~isfield(trackerHandler, 'isInitialized') || ~trackerHandler.isInitialized
-        error('Tracker not initialized.');
+        error('startSampling:notInitialized', 'Tracker not initialized.');
+    end
+
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        error('startSampling:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
     end
     
     [s, isSampling] = getSamplingStatus(trackerHandler);
     if s && isSampling
-        error('Sampling is already running; call stopSampling first.');
+        error('startSampling:alreadyRunning', 'Sampling is already running; call stopSampling first.');
     end
     
-    LIB_NAME = trackerHandler.libName;
     SUCCESS_CODE = 0;
 
     try
@@ -23,7 +33,12 @@ function [success, status] = startSampling(trackerHandler)
             trackerHandler.isSampling = true;
             fprintf('[%s] Sampling started\n', LIB_NAME);
         else
-            warning('[%s] Sampling start failed (Status: %d)', LIB_NAME, status);
+            detail = getLastError(LIB_NAME);
+            if ~isempty(detail)
+                warning('startSampling:failed', '[%s] Sampling start failed (status %d): %s', LIB_NAME, status, detail);
+            else
+                warning('startSampling:failed', '[%s] Sampling start failed: %s', LIB_NAME, interpretStatus(status));
+            end
         end
     catch ME
         success = false;

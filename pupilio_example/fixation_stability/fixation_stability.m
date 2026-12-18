@@ -5,6 +5,7 @@
 
 function fixation_stability()
 
+tracker = [];
 try
     %% 1. Configure and Initialize Tracker
     config = DefaultConfig();
@@ -77,11 +78,11 @@ try
         Screen('DrawLine', window, crossColor, ...
             centerX, centerY - crossSize, centerX, centerY + crossSize, crossLineWidth);
 
-        % Fetch gaze. `estimateGaze` returns (status, left, right, ts).
+        % Fetch gaze. `estimateGaze` returns (success, left, right, bino, ts).
         % Use the per-eye validity flags (element 14) to gate drawing,
-        % not the outer status code — the DLL returns ET_CALI_CONTINUE
-        % (nonzero) even when the samples themselves are valid.
-        [~, leftEye, rightEye, ~] = estimateGaze(tracker);
+        % not only the outer status code — in no-cali mode the DLL may return
+        % nonzero status while per-eye samples are valid.
+        [~, leftEye, rightEye, ~, ~] = estimateGaze(tracker);
 
         % Left eye cursor (red) + "L"
         lx = double(leftEye(1)); ly = double(leftEye(2));
@@ -89,7 +90,9 @@ try
             rect = double([lx - gazeRadius, ly - gazeRadius, ...
                            lx + gazeRadius, ly + gazeRadius]);
             Screen('FrameOval', window, leftEyeColor, rect, gazeLineWidth);
-            [~, ~, tw, th] = Screen('TextBounds', window, 'L');
+            bounds = Screen('TextBounds', window, 'L');
+            tw = bounds(3) - bounds(1);
+            th = bounds(4) - bounds(2);
             Screen('DrawText', window, 'L', lx - tw/2, ly - th/2, leftEyeColor);
         end
 
@@ -99,7 +102,9 @@ try
             rect = double([rx - gazeRadius, ry - gazeRadius, ...
                            rx + gazeRadius, ry + gazeRadius]);
             Screen('FrameOval', window, rightEyeColor, rect, gazeLineWidth);
-            [~, ~, tw, th] = Screen('TextBounds', window, 'R');
+            bounds = Screen('TextBounds', window, 'R');
+            tw = bounds(3) - bounds(1);
+            th = bounds(4) - bounds(2);
             Screen('DrawText', window, 'R', rx - tw/2, ry - th/2, rightEyeColor);
         end
 
@@ -108,7 +113,7 @@ try
         % Quit on ESC or Q
         [keyIsDown, ~, keyCode] = KbCheck;
         if keyIsDown
-            if keyCode(KbName('ESCAPE')) || keyCode(KbName('q')) || keyCode(KbName('Q'))
+            if keyCode(KbName('ESCAPE')) || keyCode(KbName('q'))
                 running = false;
             end
         end
@@ -135,9 +140,18 @@ catch ME
 end
 
 %% 9. Cleanup
-try
-    releaseTracker(tracker);
-catch
+if ~isempty(tracker)
+    try
+        [ok, isSampling] = getSamplingStatus(tracker);
+        if ok && isSampling
+            stopSampling(tracker);
+        end
+    catch
+    end
+    try
+        releaseTracker(tracker);
+    catch
+    end
 end
 try
     sca;

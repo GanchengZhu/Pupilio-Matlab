@@ -13,6 +13,7 @@ if nargin < 1
     fprintf('Using default duration: 10 seconds\n');
 end
 
+tracker = [];
 try
     %% Initialize System
     config = DefaultConfig();
@@ -28,9 +29,10 @@ try
     createSession(tracker, 'cali_test');
     
     %% Initialize Display
-    PsychDefaultSetup(2);
     Screen('Preference', 'SkipSyncTests', 1);
     Screen('Preference', 'Verbosity', 0);
+    PsychDefaultSetup(2);
+    KbName('UnifyKeyNames');
     
     screenNum = max(Screen('Screens'));
     [window, windowRect] = Screen('OpenWindow', screenNum);
@@ -39,8 +41,13 @@ try
     cali = CalibrationGraphics(tracker, window);
     cali.draw(true);
     
-    %% Prepare Stimuli    
-    imgMatrix = imread('old_town.jpg');
+    %% Prepare Stimuli
+    scriptDir = fileparts(mfilename('fullpath'));
+    imgPath = fullfile(scriptDir, 'old_town.jpg');
+    if ~exist(imgPath, 'file')
+        imgPath = 'old_town.jpg';
+    end
+    imgMatrix = imread(imgPath);
     imgTexture = Screen('MakeTexture', window, imgMatrix);
     [imgH, imgW, ~] = size(imgMatrix);
     
@@ -101,7 +108,7 @@ try
     end
     
     timeString = char(datetime('now','Format','yyyyMMdd_HHmmss'));
-    dataFileName = sprintf('cali_test_%s.txt', timeString);
+    dataFileName = sprintf('cali_test_%s.csv', timeString);
     savePath = fullfile(dataDir, dataFileName);
     
     if ~saveDataTo(tracker, savePath)
@@ -120,9 +127,11 @@ catch ME
 end
 
 %% Cleanup
-try
-    releaseTracker(tracker);
-catch
+if ~isempty(tracker)
+    try
+        releaseTracker(tracker);
+    catch
+    end
 end
 
 try

@@ -1,0 +1,9 @@
+# Prevent text/encoding conversion on binary assets and native libraries
+*.dll binary
+*.lib binary
+*.exe binary
+*.wav binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.mp4 binary

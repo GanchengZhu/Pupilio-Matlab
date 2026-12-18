@@ -39,30 +39,47 @@
 
 
 classdef Calculator < handle
-    % Calculator - Class to perform calculations related to screen dimensions
+    % Calculator - Class to perform visual angle and screen-dimension conversions
     
     properties
-        screen_width          % Screen width in pixels
-        screen_height         % Screen height in pixels
-        physical_screen_width % Physical screen width in inches
-        physical_screen_height % Physical screen height in inches
-        pixels_per_cm_width   % Precomputed conversion factor
-        pixels_per_cm_height  % Precomputed conversion factor
+        screen_width           % Screen width in pixels (double)
+        screen_height          % Screen height in pixels (double)
+        physical_screen_width  % Physical screen width in centimeters (cm)
+        physical_screen_height % Physical screen height in centimeters (cm)
+        pixels_per_cm_width    % Precomputed conversion factor (px / cm)
+        pixels_per_cm_height   % Precomputed conversion factor (px / cm)
     end
     
     methods
         function obj = Calculator(screen_width, screen_height, physical_screen_width, physical_screen_height)
-            obj.screen_width = screen_width;
-            obj.screen_height = screen_height;
-            obj.physical_screen_width = physical_screen_width;
-            obj.physical_screen_height = physical_screen_height;
+            % Cast explicitly to double to avoid int32 integer-division truncation
+            % when screen_width/screen_height come from DefaultConfig (int32).
+            obj.screen_width = double(screen_width);
+            obj.screen_height = double(screen_height);
+            obj.physical_screen_width = double(physical_screen_width);
+            obj.physical_screen_height = double(physical_screen_height);
+
+            if obj.screen_width <= 0 || obj.screen_height <= 0 || ...
+               obj.physical_screen_width <= 0 || obj.physical_screen_height <= 0
+                builtin('error', 'Calculator:invalidDimensions', ...
+                    'Screen pixel and physical (cm) dimensions must be positive.');
+            end
             
-            % Precompute conversion factors (inches to cm conversion included)
-            obj.pixels_per_cm_width = screen_width / (physical_screen_width);
-            obj.pixels_per_cm_height = screen_height / (physical_screen_height);
+            % Precompute conversion factors (pixels per centimeter)
+            obj.pixels_per_cm_width = obj.screen_width / obj.physical_screen_width;
+            obj.pixels_per_cm_height = obj.screen_height / obj.physical_screen_height;
         end
-        
-        function visual_angle = error(obj, gt_pixel, es_pixel, distance)
+
+        function visual_angle = calculateVisualAngle(obj, gt_pixel, es_pixel, distance)
+            % Compute angular error in degrees between ground-truth and estimated
+            % pixel coordinates at viewing distance `distance` (in cm).
+            distance = double(distance);
+            if ~isfinite(distance) || distance <= 0 || ...
+               any(~isfinite(double(gt_pixel(1:2)))) || any(~isfinite(double(es_pixel(1:2))))
+                visual_angle = NaN;
+                return;
+            end
+
             % Convert pixels to centimeters
             gt_cm = obj.px2cm(gt_pixel);
             es_cm = obj.px2cm(es_pixel);
@@ -74,36 +91,46 @@ classdef Calculator < handle
             visual_angle = 2 * rad2deg(atan(l2_norm / (2 * distance)));
         end
         
+        function visual_angle = error(obj, gt_pixel, es_pixel, distance)
+            % Backward-compatible alias for calculateVisualAngle
+            visual_angle = obj.calculateVisualAngle(gt_pixel, es_pixel, distance);
+        end
+        
         function point_cm = px2cm(obj, pixel_point)
             % Convert pixel coordinates to centimeters
-            point_cm = [pixel_point(1)/double(obj.pixels_per_cm_width), ...
-                       pixel_point(2)/double(obj.pixels_per_cm_height)];
+            point_cm = [double(pixel_point(1)) / obj.pixels_per_cm_width, ...
+                        double(pixel_point(2)) / obj.pixels_per_cm_height];
         end
         
         function result = calculate_error_by_sliding_window(obj, gt_point, es_points, distances)
             % Input validation
-            if isempty(es_points) || size(es_points, 1) < 5
+            window_size = 5;
+            if isempty(es_points) || size(es_points, 1) < window_size || ...
+               isempty(distances) || numel(distances) < size(es_points, 1)
                 result = struct('min_error', [], ...
-                               'min_error_es_point', [], ...
-                               'gt_point', gt_point);
+                                'min_error_es_point', [], ...
+                                'gt_point', double(gt_point));
                 return;
             end
             
             % Preallocate error list
-            error_list = zeros(size(es_points, 1), 1);
+            n_samples = size(es_points, 1);
+            error_list = zeros(n_samples, 1);
             
             % Calculate errors
-            for n = 1:size(es_points, 1)
-                error_list(n) = obj.error(gt_point, es_points(n,:), distances(n));
+            for n = 1:n_samples
+                error_list(n) = obj.calculateVisualAngle(gt_point, es_points(n, :), distances(n));
             end
             
-            % Find minimum error window
-            window_size = 5;
+            % Find minimum valid error window
             min_error = inf;
-            min_idx = 1;
+            min_idx = -1;
             
-            for i = 1:(length(error_list)-window_size+1)
+            for i = 1:(n_samples - window_size + 1)
                 window_errors = error_list(i:i+window_size-1);
+                if any(~isfinite(window_errors))
+                    continue;
+                end
                 current_mean = mean(window_errors);
                 
                 if current_mean < min_error
@@ -112,10 +139,17 @@ classdef Calculator < handle
                 end
             end
             
+            if min_idx < 1 || ~isfinite(min_error)
+                result = struct('min_error', [], ...
+                                'min_error_es_point', [], ...
+                                'gt_point', double(gt_point));
+                return;
+            end
+            
             % Prepare results
             result = struct('min_error', min_error, ...
-                           'min_error_es_point', mean(es_points(min_idx:min_idx+window_size-1,:)), ...
-                           'gt_point', gt_point);
+                            'min_error_es_point', mean(double(es_points(min_idx:min_idx+window_size-1, :)), 1), ...
+                            'gt_point', double(gt_point));
         end
     end
 end

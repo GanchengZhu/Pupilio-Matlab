@@ -3,11 +3,12 @@ function [] = uniTestConfiguration(lang)
     % Set default if not provided
     if nargin < 1
         lang = 'zh';
-        fprintf('Using default duration: 10 seconds\n');
+        fprintf('Using default language: %s\n', lang);
     end
 
     % testing tracker configuration setting
     config = DefaultConfig();
+    config.validatePaths();
 
     % Tracking parameters
     config.look_ahead = 3;
@@ -16,7 +17,7 @@ function [] = uniTestConfiguration(lang)
 
     % calibration parameters
     config.face_previewing = false;
-    config.cali_mode = 2; % 5-point calibration
+    config.cali_mode = 2; % 2-point calibration
     config.enable_kappa_verification = 0;
     config.enable_validation_result_saving = false;
     % char {mustBeMember(lang,{'zh', 'en', 'fr', 'es', 'ja', 'ko', 'zh-CN',

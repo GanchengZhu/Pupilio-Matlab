@@ -11,21 +11,69 @@ permissions:
 
 jobs:
   build-and-release:
-    name: Build & Publish Release
+    name: Validate, Package & Publish Release
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate DLL integrity, C header syntax, and version metadata
+        run: |
+          python3 - <<'PY'
+          import os, re, struct, sys
+
+          # 1. Verify PE headers on all shipped Windows DLLs
+          for dll in ("DeepGazeET.dll", "PupilioET.dll", "DummyPupilioET.dll"):
+              path = os.path.join("pupilio", "lib", dll)
+              with open(path, "rb") as f:
+                  data = f.read(4096)
+              assert data[:2] == b"MZ", f"{path} does not start with MZ"
+              pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+              with open(path, "rb") as f:
+                  f.seek(pe_off)
+                  sig = f.read(4)
+              assert sig == b"PE\x00\x00", f"{path} has corrupted PE signature: {sig!r}"
+              print(f"PE OK: {path}")
+
+          # 2. Verify no stray MATLAB autosave files (.asv)
+          asv_files = [
+              os.path.join(r, fn)
+              for r, _, fns in os.walk(".")
+              for fn in fns
+              if fn.endswith(".asv")
+          ]
+          assert not asv_files, f"Found stray .asv files: {asv_files}"
+
+          # 3. Parse Version.m and check tag match on v* tag builds
+          with open(os.path.join("pupilio", "Version.m"), encoding="utf-8") as f:
+              vtxt = f.read()
+          maj = re.search(r"MAJOR\s*=\s*(\d+)", vtxt).group(1)
+          min_ = re.search(r"MINOR\s*=\s*(\d+)", vtxt).group(1)
+          pat = re.search(r"PATCH\s*=\s*(\d+)", vtxt).group(1)
+          ver = f"{maj}.{min_}.{pat}"
+          print(f"Version.m: {ver}")
+
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref[len("refs/tags/v"):]
+              assert tag_ver == ver, f"Tag v{tag_ver} does not match pupilio/Version.m ({ver})"
+          PY
+
+          gcc -fsyntax-only -Wall -Wextra -D__declspec\(x\)= pupilio/lib/PupilioET.h
+
       - name: Package Release Assets
         id: package
         run: |
-          VERSION="${GITHUB_REF_NAME:-v1.5.1}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="v$(python3 -c 'import re; t=open("pupilio/Version.m").read(); print(".".join(re.search(k+r"\s*=\s*(\d+)", t).group(1) for k in ("MAJOR","MINOR","PATCH")))')"
+          fi
           ZIP_NAME="Pupilio-Matlab-${VERSION}.zip"
           echo "Packaging ${ZIP_NAME}..."
-          zip -r "${ZIP_NAME}" pupilio pupilio_example pupilio_unitest readme.md LICENSE
-          echo "zip_name=${ZIP_NAME}" >> $GITHUB_OUTPUT
+          zip -r "${ZIP_NAME}" pupilio pupilio_example pupilio_unitest readme.md LICENSE -x "*.asv" "*/.DS_Store"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

@@ -44,10 +44,12 @@ classdef DefaultConfig < handle
 
     properties
         % Tracking parameters
-        look_ahead int32 {mustBeNonnegative} = 2  % Prediction steps (0-5)
-        sampling_rate int32 = 0 % Hardware sampling rate (0 = default)
-        active_eye int32 = 0 % 0-bino, -1-left, 1-right
+        look_ahead int32 {mustBeInRange(look_ahead, 0, 5)} = 2  % Prediction steps (0-4)
+        sampling_rate int32 {mustBeNonnegative} = 0 % Hardware sampling rate (0 = default)
+        active_eye int32 {mustBeMember(active_eye, [-1, 0, 1])} = 0 % 0-bino, -1-left, 1-right
         enable_kappa_verification logical = true
+        simulation_mode logical = false  % Use DummyPupilioET.dll when true
+        cali_param_path char = ''        % Optional saved DeepGaze 2.4.7+ calibration file (e.g. cali.bin)
 
         % Screen properties
         screen_width_pix int32 {mustBePositive} = 1920
@@ -103,13 +105,24 @@ classdef DefaultConfig < handle
         % Property set methods
         function obj = set.look_ahead(obj, value)
             validateattributes(value, {'int32'}, {'nonnegative', 'scalar'});
+            mustBeInRange(value, 0, 5);
             obj.look_ahead = value;
         end
         
-        % Property set methods
         function obj = set.active_eye(obj, value)
             validateattributes(value, {'int32'}, {'scalar'});
+            mustBeMember(value, [-1, 0, 1]);
             obj.active_eye = value;
+        end
+
+        function obj = set.simulation_mode(obj, value)
+            validateattributes(value, {'logical'}, {'scalar'});
+            obj.simulation_mode = value;
+        end
+
+        function obj = set.cali_param_path(obj, value)
+            validateattributes(value, {'char'}, {});
+            obj.cali_param_path = value;
         end
 
         function obj = set.screen_width_pix(obj, value)
@@ -287,7 +300,7 @@ classdef DefaultConfig < handle
         function obj = initializePaths(obj)
             % Initialize all file paths
             obj.current_dir = fileparts(mfilename('fullpath'));
-            assetDir = fullfile(obj.current_dir, 'assets');
+            assetDir = fullfile(obj.current_dir, 'asset');
     
             % Resource files
             obj.calibration_instruction_sound_path = fullfile(assetDir, 'calibration_instruction.wav');
@@ -296,11 +309,15 @@ classdef DefaultConfig < handle
             obj.cali_smiling_face_img = fullfile(assetDir, 'smiling-face.png');
             obj.cali_target_img = fullfile(assetDir, 'windmill.png');
     
-            % Log directory (create if doesn't exist)
-            obj.log_directory = fullfile(getenv('HOME'), 'log_et');
-            if ~exist(obj.log_directory, 'dir')
-                mkdir(obj.log_directory);
+            % Log directory (deferred creation until enable_debug_logging is enabled)
+            homeDir = getenv('USERPROFILE');
+            if isempty(homeDir)
+                homeDir = getenv('HOME');
             end
+            if isempty(homeDir)
+                homeDir = pwd;
+            end
+            obj.log_directory = fullfile(homeDir, 'log_et');
         end
 
         function obj = setLocalization(obj, lang)
@@ -309,8 +326,6 @@ classdef DefaultConfig < handle
             % instruction text matches the configured mode (0/2/5/9). The
             % count is rendered as a word ("Two"/"Five"/"Nine") where the
             % language supports it.
-            % {'zh', 'en', 'fr', 'es', 'jp', 'ko', 
-            % 'zh-CN','zh-TW','en-US','fr-FR','es-ES','jp-JP','ko-KR'}
             n_cali = obj.cali_mode;
             if any(strcmp(lang, {'zh-CN', 'zh-SG', 'zh'}))
                 obj = simplified_chinese(obj, n_cali);
@@ -320,17 +335,11 @@ classdef DefaultConfig < handle
                 obj = english(obj, n_cali);
             elseif startsWith(lang, 'fr')
                 obj = french(obj, n_cali);
-            elseif strcmp(lang, 'es')
+            elseif startsWith(lang, 'es')
                 obj = spanish(obj, n_cali);
-            elseif strcmp(lang, 'jp')
+            elseif startsWith(lang, 'jp')
                 obj = japanese(obj, n_cali);
-            elseif strcmp(lang, 'ko')
-                obj = korean(obj, n_cali);
-            elseif strcmp(lang, 'es-ES')
-                obj = spanish(obj, n_cali);
-            elseif strcmp(lang, 'jp-JP')
-                obj = japanese(obj, n_cali);
-            elseif strcmp(lang, 'ko-KR')
+            elseif startsWith(lang, 'ko')
                 obj = korean(obj, n_cali);
             else
                 error('Unsupported language: %s', lang);
@@ -338,9 +347,8 @@ classdef DefaultConfig < handle
         end
     
         function validatePaths(config)
-            %VALIDATEPATHS Check all required files exist
+            %VALIDATEPATHS Check all required asset files exist
             requiredFiles = {
-                config.calibration_instruction_sound_path
                 config.cali_target_beep
                 config.cali_frowning_face_img
                 config.cali_smiling_face_img

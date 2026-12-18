@@ -39,27 +39,33 @@
 
 
 function [status, eyePos] = getFacePosition(tracker)
-% GETFACEPOSITION Simple wrapper for pupil_io_face_pos
+% GETFACEPOSITION Wrapper for pupil_io_face_pos
 % Input:
-%   tracker - Struct containing DLL handler information with libName field
-% Output:
-%   eyePos - 3x1 array of eye positions [x, y, z]
-%   status - Return code (0 = success)
+%   tracker - Struct returned by initializeTracker
+% Outputs:
+%   status  - Return code (0 = PUPILIO_ET_SUCCESS)
+%   eyePos  - 3x1 single array of eye position [x; y; z] in mm
 
-    % Input validation
     if nargin < 1
-        error('FacePreviewerStop requires one input argument');
+        error('getFacePosition:invalidInput', 'getFacePosition requires one input argument.');
     end
     
     if ~isstruct(tracker) || ~isfield(tracker, 'libName')
-        error('tracker must be a struct with libName field');
+        error('getFacePosition:invalidInput', 'tracker must be a struct with libName field.');
     end
     
-    LIB_NAME = tracker.libName;
+    LIB_NAME = char(tracker.libName);
+    eyePos = nan(3, 1, 'single');
 
-    % Initialize output
-    eyePos = zeros(3, 1, 'single'); % Must match C float type
-    
-    % Call the function through the tracker handle
-    [status, eyePos] = calllib(LIB_NAME, 'pupil_io_face_pos', eyePos);
+    if ~libisloaded(LIB_NAME)
+        status = int32(9);
+        warning('getFacePosition:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
+        return;
+    end
+
+    posBuf = zeros(3, 1, 'single');
+    [status, posOut] = calllib(LIB_NAME, 'pupil_io_face_pos', posBuf);
+    if status == 0
+        eyePos = posOut;
+    end
 end

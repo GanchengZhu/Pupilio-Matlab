@@ -15,6 +15,7 @@
 %   - Data saved to ./data/deepgaze_demo.csv
 % --------------------------------------------------------------------------
 
+tracker = [];
 try
     %% 1. Configure and Initialize Tracker
     config = DefaultConfig();
@@ -52,7 +53,12 @@ try
     WaitSecs(0.1);                   % let a few samples accumulate
 
     %% 6. Prepare Images
-    imgFolder    = 'images';
+    scriptDir = fileparts(mfilename('fullpath'));
+    if isempty(scriptDir)
+        imgFolder = 'images';
+    else
+        imgFolder = fullfile(scriptDir, 'images');
+    end
     imageFiles   = {'gray_grid.jpg', 'west_lake.jpg', 'old_town.jpg'};
     maxDuration  = 100;              % seconds per image
     triggerValue = 202;
@@ -93,10 +99,8 @@ try
         FlushEvents('keyDown');
 
         % Send trigger at image onset
-        try
-            setTrigger(tracker, triggerValue);
-        catch
-            % setTrigger may not be implemented in every SDK build.
+        if ~sendTrigger(tracker, triggerValue)
+            warning('Failed to send onset trigger %d for image %d', triggerValue, i);
         end
 
         % Draw the image
@@ -113,12 +117,10 @@ try
         rightGazeX = -65536; rightGazeY = -65536;
 
         while ~gotKey && (GetSecs() - startTime) < maxDuration
-            % Fetch gaze. `estimateGaze` returns (status, left, right, ts).
+            % Fetch gaze. `estimateGaze` returns (success, left, right, bino, ts).
             % The per-eye validity flag is element 14 (1 = valid, 0 = invalid,
-            % -1 = no face). The outer status code is NOT a good gate — in
-            % no-cali mode the DLL returns a nonzero value even for valid
-            % samples, so we use the per-eye flags instead.
-            [~, left, right, ~] = estimateGaze(tracker);
+            % -1 = no face).
+            [~, left, right, ~, ~] = estimateGaze(tracker);
 
             % Left eye
             lx = double(left(1)); ly = double(left(2));
@@ -142,7 +144,9 @@ try
                 rectLeft = double([leftGazeX - gazeRadius, leftGazeY - gazeRadius, ...
                                    leftGazeX + gazeRadius, leftGazeY + gazeRadius]);
                 Screen('FrameOval', window, leftEyeColor, rectLeft, gazeLineWidth);
-                [~, ~, tw, th] = Screen('TextBounds', window, 'L');
+                bounds = Screen('TextBounds', window, 'L');
+                tw = bounds(3) - bounds(1);
+                th = bounds(4) - bounds(2);
                 Screen('DrawText', window, 'L', ...
                     leftGazeX - tw/2, leftGazeY - th/2, leftEyeColor);
             end
@@ -152,7 +156,9 @@ try
                 rectRight = double([rightGazeX - gazeRadius, rightGazeY - gazeRadius, ...
                                     rightGazeX + gazeRadius, rightGazeY + gazeRadius]);
                 Screen('FrameOval', window, rightEyeColor, rectRight, gazeLineWidth);
-                [~, ~, tw, th] = Screen('TextBounds', window, 'R');
+                bounds = Screen('TextBounds', window, 'R');
+                tw = bounds(3) - bounds(1);
+                th = bounds(4) - bounds(2);
                 Screen('DrawText', window, 'R', ...
                     rightGazeX - tw/2, rightGazeY - th/2, rightEyeColor);
             end
@@ -206,9 +212,18 @@ catch ME
 end
 
 %% 9. Cleanup
-try
-    releaseTracker(tracker);
-catch
+if ~isempty(tracker)
+    try
+        [ok, isSampling] = getSamplingStatus(tracker);
+        if ok && isSampling
+            stopSampling(tracker);
+        end
+    catch
+    end
+    try
+        releaseTracker(tracker);
+    catch
+    end
 end
 
 try

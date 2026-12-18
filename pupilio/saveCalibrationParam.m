@@ -6,21 +6,30 @@ function [success, status] = saveCalibrationParam(trackerHandler, filePath)
     success = false;
     status = -1;
 
-    if nargin < 2 || ~isfield(trackerHandler, 'libName')
-        error('saveCalibrationParam requires (trackerHandler, filePath)');
+    if nargin < 2 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName')
+        error('saveCalibrationParam:invalidInput', 'saveCalibrationParam requires (trackerHandler, filePath)');
     end
     if isstring(filePath)
+        if ~isscalar(filePath)
+            error('saveCalibrationParam:invalidInput', 'filePath must be a scalar string or char vector');
+        end
         filePath = char(filePath);
     end
     if ~ischar(filePath) || isempty(filePath)
-        error('filePath must be a non-empty character vector or string');
+        error('saveCalibrationParam:invalidInput', 'filePath must be a non-empty character vector or string');
     end
 
-    LIB_NAME = trackerHandler.libName;
+    LIB_NAME = char(trackerHandler.libName);
     if ~libisloaded(LIB_NAME)
-        error('Library %s is not loaded', LIB_NAME);
+        error('saveCalibrationParam:libraryNotLoaded', 'Library %s is not loaded', LIB_NAME);
     end
 
     status = calllib(LIB_NAME, 'pupil_io_save_cali_param', filePath);
     success = (status == 0);
+    if ~success
+        detail = getLastError(LIB_NAME);
+        if ~isempty(detail)
+            warning('saveCalibrationParam:failed', '[%s] saveCalibrationParam failed (code %d): %s', LIB_NAME, status, detail);
+        end
+    end
 end

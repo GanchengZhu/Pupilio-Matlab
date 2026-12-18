@@ -4,7 +4,14 @@ function [tracker, caliPoints] = setCalibrationMode(tracker, mode, caliPointsIn)
     %
     %   [tracker, caliPoints] = setCalibrationMode(tracker, mode)
     %   [tracker, caliPoints] = setCalibrationMode(tracker, mode, caliPointsIn)
-    LIB_NAME = tracker.libName;
+    if nargin < 2 || ~isstruct(tracker) || ~isfield(tracker, 'libName')
+        error('setCalibrationMode:invalidInput', 'Valid tracker struct and mode are required.');
+    end
+
+    LIB_NAME = char(tracker.libName);
+    if ~libisloaded(LIB_NAME)
+        error('setCalibrationMode:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
+    end
     SUCCESS_CODE = 0;
 
     modeInt = int32(mode);

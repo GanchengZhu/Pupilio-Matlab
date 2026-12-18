@@ -43,14 +43,16 @@ classdef CalibrationMode < int32
     % Values:
     %   NO_CALI     - 0 (skip calibration)
     %   TWO_POINTS  - 2 (two-point calibration)
-    %   FOUR_POINTS - 4 (four-point calibration)
+    %   FOUR_POINTS - 4 (deprecated; prefer FIVE_POINTS)
     %   FIVE_POINTS - 5 (five-point calibration)
+    %   NINE_POINTS - 9 (nine-point calibration)
     
     enumeration
         NO_CALI       (0)  % Skip calibration
         TWO_POINTS    (2)  % Two-point calibration
-        FOUR_POINTS   (4)  % Four-point calibration
+        FOUR_POINTS   (4)  % Deprecated four-point calibration
         FIVE_POINTS   (5)  % Five-point calibration
+        NINE_POINTS   (9)  % Nine-point calibration
     end
     
     methods
@@ -62,37 +64,43 @@ classdef CalibrationMode < int32
         
         function isStandard = isStandardMode(obj)
             % Check if this is a standard calibration mode.
-            % NO_CALI returns false — it skips calibration rather than
-            % performing one. All point-count modes return true.
+            % NO_CALI returns false -- it skips calibration rather than
+            % performing one. Active point-count modes return true.
             isStandard = (obj == CalibrationMode.TWO_POINTS) || ...
-                         (obj == CalibrationMode.FOUR_POINTS) || ...
-                         (obj == CalibrationMode.FIVE_POINTS);
+                         (obj == CalibrationMode.FIVE_POINTS) || ...
+                         (obj == CalibrationMode.NINE_POINTS);
         end
     end
     
     methods (Static)
         function mode = fromInteger(value)
             % Convert integer to CalibrationMode enum.
-            % Valid inputs: 0, 2, 4, or 5.
-            if value == 0
+            % Valid inputs: 0, 2, 5, or 9 (4 is deprecated and accepted for compatibility).
+            val = int32(value);
+            if val == 0
                 mode = CalibrationMode.NO_CALI;
-            elseif value == 2
+            elseif val == 2
                 mode = CalibrationMode.TWO_POINTS;
-            elseif value == 4
+            elseif val == 4
+                warning('CalibrationMode:deprecated', ...
+                    'FOUR_POINTS (4) is deprecated in DeepGaze native SDK; consider FIVE_POINTS (5).');
                 mode = CalibrationMode.FOUR_POINTS;
-            elseif value == 5
+            elseif val == 5
                 mode = CalibrationMode.FIVE_POINTS;
+            elseif val == 9
+                mode = CalibrationMode.NINE_POINTS;
             else
-                error('Invalid calibration mode: %d (must be 0, 2, 4, or 5)', value);
+                error('CalibrationMode:invalidValue', ...
+                    'Invalid calibration mode: %d (must be 0, 2, 5, or 9)', val);
             end
         end
         
         function allModes = getAllModes()
-            % Get all available calibration modes.
+            % Get all supported calibration modes.
             allModes = [CalibrationMode.NO_CALI, ...
                         CalibrationMode.TWO_POINTS, ...
-                        CalibrationMode.FOUR_POINTS, ...
-                        CalibrationMode.FIVE_POINTS];
+                        CalibrationMode.FIVE_POINTS, ...
+                        CalibrationMode.NINE_POINTS];
         end
     end
 end

@@ -54,36 +54,36 @@ function status = facePreviewerStart(tracker)
 
     % Input validation
     if nargin < 1
-        error('FacePreviewerStart requires one input argument');
+        error('facePreviewerStart:invalidInput', 'facePreviewerStart requires one input argument.');
     end
     
     if ~isstruct(tracker) || ~isfield(tracker, 'libName')
-        error('tracker must be a struct with libName field');
+        error('facePreviewerStart:invalidInput', 'tracker must be a struct with libName field.');
     end
     
-    LIB_NAME = tracker.libName;
+    LIB_NAME = char(tracker.libName);
+    if ~libisloaded(LIB_NAME)
+        error('facePreviewerStart:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
+    end
 
     % Call the DLL function
     try
         status = calllib(LIB_NAME, 'pupil_io_previewer_start');
     catch ME
-        error('Failed to start previewer: %s', ME.message);
+        error('facePreviewerStart:callFailed', 'Failed to start previewer: %s', ME.message);
     end
     
     % Provide feedback
     if status == 0
-        fprintf('[PupilioET] Previewer started successfully\n');
+        fprintf('[%s] Previewer started successfully\n', LIB_NAME);
     else
-        warning('[PupilioET] Previewer start failed with error code: %d', status);
-        
-        % Common error code explanations
-        switch status
-            case -1
-                warning('Possible causes: Previewer not initialized');
-            case -2
-                warning('Possible causes: Previewer already running');
-            otherwise
-                warning('Refer to PUPILIO documentation for error code meanings');
+        detail = getLastError(LIB_NAME);
+        if ~isempty(detail)
+            warning('facePreviewerStart:failed', ...
+                '[%s] Previewer start failed (code %d): %s', LIB_NAME, status, detail);
+        else
+            warning('facePreviewerStart:failed', ...
+                '[%s] Previewer start failed: %s', LIB_NAME, interpretStatus(status));
         end
     end
 end

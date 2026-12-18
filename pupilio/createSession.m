@@ -38,81 +38,101 @@
 % --------------------------------------------------------------------------
 
 
-function session_id = createSession(trackerHandler, session_name)
-% CREATESESSION Creates a new eye tracking session with comprehensive error handling
+function [status, trackerHandler] = createSession(trackerHandler, session_name)
+% CREATESESSION Creates a new eye tracking sampling session.
 %
 % Inputs:
-%   trackerHandler - Structure containing tracker configuration with required fields:
-%                   * libName: Name of the loaded library (string)
-%                   * config: Configuration structure
-%   session_name   - String with session name/identifier
+%   trackerHandler - Structure returned by initializeTracker
+%   session_name   - Non-empty string/char session identifier
 %
-% Output:
-%   session_id     - Integer session ID (negative values indicate errors)
-%                   -1: Library not loaded
-%                   -2: Invalid input
-%                   -3: Library call failed
-%                   -4: Unexpected error
+% Outputs:
+%   status         - PupilioReturn code (0 = PUPILIO_ET_SUCCESS, non-zero = error;
+%                    negative values indicate wrapper-level validation/load failures:
+%                    -1 library not loaded, -2 invalid input, -3 calllib failure, -4 unexpected)
+%   trackerHandler - Updated tracker handle (config.session_name updated)
 %
 % Example:
-%   session_id = createSession(tracker, 'test_session_1');
+%   status = createSession(tracker, 'test_session_1');
 
-    % Initialize default error return value
-    session_id = -4; % Default error code
+    status = -4;
+    LIB_NAME = '';
+    sessionNameDisplay = '<unspecified>';
     
     try
         %% Input Validation
         if nargin < 2
-            error('Not enough input arguments');
+            status = -2;
+            error('createSession:invalidInput', 'Not enough input arguments');
         end
         
-        if ~isfield(trackerHandler, 'libName')
-            session_id = -2;
-            error('trackerHandler must contain libName field');
+        if ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName')
+            status = -2;
+            error('createSession:invalidInput', 'trackerHandler must be a struct containing libName');
+        end
+
+        if isfield(trackerHandler, 'isInitialized') && ~trackerHandler.isInitialized
+            status = -2;
+            error('createSession:notInitialized', 'Tracker is not initialized');
+        end
+
+        if isstring(session_name)
+            if ~isscalar(session_name)
+                status = -2;
+                error('createSession:invalidInput', 'session_name must be a scalar string or char vector');
+            end
+            session_name = char(session_name);
         end
         
-        if ~ischar(session_name) || isempty(session_name)
-            session_id = -2;
-            error('session_name must be a non-empty string');
+        if ~ischar(session_name) || isempty(strtrim(session_name))
+            status = -2;
+            error('createSession:invalidInput', 'session_name must be a non-empty string');
         end
-        
-        LIB_NAME = trackerHandler.libName;
+        sessionNameDisplay = session_name;
+        LIB_NAME = char(trackerHandler.libName);
         
         %% Library State Check
         if ~libisloaded(LIB_NAME)
-            session_id = -1;
-            error('Library %s is not loaded', LIB_NAME);
-        end
-        
-        %% Update Configuration
-        if isfield(trackerHandler, 'config')
-            trackerHandler.config.session_name = session_name;
-        else
-            trackerHandler.config = struct('session_name', session_name);
+            status = -1;
+            error('createSession:libraryNotLoaded', 'Library %s is not loaded', LIB_NAME);
         end
         
         %% Attempt Session Creation
         try
-            session_id = calllib(LIB_NAME, 'pupil_io_create_session', session_name);
-            
-            % Verify the returned session ID
-            if ~isnumeric(session_id)
-                session_id = -3;
-                error('Invalid session ID returned from library');
-            end
-            
-            % Log successful creation
-            fprintf('[%s] Created session "%s" with Session_ID: %d\n', ...
-                   LIB_NAME, session_name, session_id);
-            
+            rc = calllib(LIB_NAME, 'pupil_io_create_session', session_name);
         catch libErr
-            session_id = -3;
-            error('Library call failed: %s', libErr.message);
+            status = -3;
+            error('createSession:callFailed', 'Library call failed: %s', libErr.message);
+        end
+
+        if ~isnumeric(rc)
+            status = -3;
+            error('createSession:invalidReturn', 'Invalid status code returned from library');
+        end
+
+        status = double(rc);
+        if status == 0
+            % Update Configuration only when session creation succeeded
+            if isfield(trackerHandler, 'config') && ~isempty(trackerHandler.config)
+                trackerHandler.config.session_name = session_name;
+            else
+                trackerHandler.config = struct('session_name', session_name);
+            end
+            fprintf('[%s] Created session "%s" successfully\n', LIB_NAME, session_name);
+        else
+            detail = getLastError(LIB_NAME);
+            if ~isempty(detail)
+                warning('createSession:failed', ...
+                    '[%s] Failed to create session "%s" (code %d): %s', ...
+                    LIB_NAME, session_name, status, detail);
+            else
+                warning('createSession:failed', ...
+                    '[%s] Failed to create session "%s": %s', ...
+                    LIB_NAME, session_name, interpretStatus(status));
+            end
         end
         
     catch finalErr
-        %% Error Handling and Reporting
-        switch session_id
+        switch status
             case -1
                 errMsg = sprintf('Library %s not loaded', LIB_NAME);
             case -2
@@ -123,12 +143,7 @@ function session_id = createSession(trackerHandler, session_name)
                 errMsg = 'Unexpected error occurred';
         end
         
-        fprintf('[ERROR] Failed to create session "%s": %s\n', ...
-               session_name, errMsg);
+        fprintf('[ERROR] Failed to create session "%s": %s\n', sessionNameDisplay, errMsg);
         fprintf('Error details: %s\n', finalErr.message);
-        
-        % For debugging, consider logging the full stack trace:
-        % fprintf('Stack trace:\n');
-        % disp(finalErr.stack);
     end
 end

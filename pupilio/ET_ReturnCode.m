@@ -41,9 +41,13 @@
 classdef ET_ReturnCode < int32
     %ET_ReturnCode Enum representing return codes from the eye tracker
     enumeration
-        ET_SUCCESS       (0)  % Successful, can proceed to the next scenario
-        ET_CALI_CONTINUE (1)  % Calibration ongoing, continue with current calibration point
+        ET_SUCCESS         (0)  % Successful, can proceed to the next scenario
+        ET_CALI_CONTINUE   (1)  % Calibration ongoing, continue with current calibration point
         ET_CALI_NEXT_POINT (2)  % Calibration ongoing, switch to next calibration point
-        ET_FAILED       (9)  % Operation failed
+        ET_INVALID_PATH    (3)  % Invalid file or directory path
+        ET_INVALID_PARAM   (4)  % Invalid or out-of-range parameter
+        ET_ALREADY_SET     (8)  % State or mode already configured
+        ET_FAILED          (9)  % Operation failed
+        ET_EXCEPTION      (10)  % Unhandled exception inside native library
     end
 end

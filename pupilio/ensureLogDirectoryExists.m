@@ -38,15 +38,23 @@
 % --------------------------------------------------------------------------
 
 
-function ensureLogDirectoryExists(logDir)
-%ENSUREDIRECTORYEXISTS Creates log directory if missing
-%   Package: pupilio
-    
-    if ~isfolder(logDir)
+function logDir = ensureLogDirectoryExists(logDir)
+%ENSURELOGDIRECTORYEXISTS Create log directory if missing and return normalized path.
+    if nargin < 1 || isempty(logDir)
+        error('pupilio:dirError', 'Log directory path must be non-empty.');
+    end
+    if isstring(logDir)
+        logDir = char(logDir);
+    end
+    if ~ischar(logDir)
+        error('pupilio:dirError', 'Log directory path must be a character vector or string.');
+    end
+    if ~exist(logDir, 'dir')
         try
             mkdir(logDir);
         catch ME
-            error('pupilio:dirError', 'Failed creating log directory: %s', ME.message);
+            error('pupilio:dirError', 'Failed creating log directory "%s": %s', logDir, ME.message);
         end
     end
+    logDir = fullfile(logDir);
 end

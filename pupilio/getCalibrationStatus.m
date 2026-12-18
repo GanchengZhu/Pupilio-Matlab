@@ -45,41 +45,31 @@ function result = getCalibrationStatus(trackerHandler, cali_point_id)
 %   result = getCalibrationStatus(trackerHandler, cali_point_id)
 %
 % Input:
-%   trackerHandler - Structure containing:
-%                   libName: Name of the tracker DLL
-%                   (other fields as needed by your application)
-%   cali_point_id - Integer specifying the calibration point ID (1-based index)
+%   trackerHandler - Structure returned by initializeTracker
+%   cali_point_id  - Integer specifying the calibration point ID (0-based index)
 %
 % Output:
-%   result - Integer return status (0 = SUCCESS)
-%
-% Example:
-%   tracker = struct('libName', 'PUPILIO_DLL');
-%   status = getCalibrationStatus(tracker, 5);
+%   result - Integer return status (0=SUCCESS, 1=CALI_CONTINUE, 2=CALI_NEXT_POINT)
 
-    % Validate input
-    if nargin < 1 || ~isfield(trackerHandler, 'libName') || ...
+    if nargin < 2 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName') || ...
        ~isfield(trackerHandler, 'isInitialized') || ~trackerHandler.isInitialized
-        error('Invalid or uninitialized tracker handle');
+        error('getCalibrationStatus:invalidInput', 'Valid initialized tracker handle and cali_point_id are required.');
     end
 
-    % Define success code (modify according to your API specification)
     SUCCESS_CODE = 0;
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        error('getCalibrationStatus:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
+    end
     
-    % Get library name from handler
-    LIB_NAME = trackerHandler.libName;
-    
-    % Call the DLL function
     result = calllib(LIB_NAME, 'pupil_io_cali', int32(cali_point_id));
-    % fprintf('Calibration return %d point# %d\n', result, cali_point_id);
 
-    % Provide feedback if no output requested
     if nargout == 0
         if result == SUCCESS_CODE
             fprintf('Calibration point %d: Success\n', cali_point_id);
         else
-            warning('Calibration point %d failed (code: %d)', ...
-                    cali_point_id, result);
+            warning('Calibration point %d returned code %d (%s)', ...
+                    cali_point_id, result, interpretStatus(result));
         end
     end
 end

@@ -1,15 +1,22 @@
-function success = stopSampling(trackerHandler)
+function [success, trackerHandler] = stopSampling(trackerHandler)
+%STOPSAMPLING Stop high-frequency eye-tracking data recording.
+%   [success, trackerHandler] = stopSampling(trackerHandler)
+
     success = false;
-    if nargin < 1 || ~isfield(trackerHandler, 'libName')
-        error('trackerHandler must contain libName field');
+    if nargin < 1 || ~isstruct(trackerHandler) || ~isfield(trackerHandler, 'libName')
+        error('stopSampling:invalidInput', 'trackerHandler must be a struct containing libName field.');
+    end
+
+    LIB_NAME = char(trackerHandler.libName);
+    if ~libisloaded(LIB_NAME)
+        error('stopSampling:libraryNotLoaded', 'Library %s is not loaded.', LIB_NAME);
     end
     
     [s, isSampling] = getSamplingStatus(trackerHandler);
     if s && ~isSampling
-        error('No sampling thread is currently running.');
+        error('stopSampling:notRunning', 'No sampling thread is currently running.');
     end
     
-    LIB_NAME = trackerHandler.libName;
     try
         result = calllib(LIB_NAME, 'pupil_io_stop_sampling');
         pause(0.1);
@@ -17,9 +24,16 @@ function success = stopSampling(trackerHandler)
         if success
             trackerHandler.isSampling = false;
             fprintf('[%s] Sampling stopped\n', LIB_NAME);
+        else
+            detail = getLastError(LIB_NAME);
+            if ~isempty(detail)
+                warning('stopSampling:failed', '[%s] Failed to stop sampling (code %d): %s', LIB_NAME, result, detail);
+            else
+                warning('stopSampling:failed', '[%s] Failed to stop sampling: %s', LIB_NAME, interpretStatus(result));
+            end
         end
     catch ME
-        warning('Failed to stop sampling: %s', ME.message);
+        warning('stopSampling:exception', 'Failed to stop sampling: %s', ME.message);
     end
 end
 
