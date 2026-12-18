@@ -1,6 +1,6 @@
 function [success, gazeFull, timestamp] = estimateGazeFull(trackerHandler)
     success = false;
-    gazeFull = NaN(1, 11);
+    gazeFull = NaN(1, 38);
     timestamp = int64(0);
     
     if nargin < 1 || ~isfield(trackerHandler, 'libName') || ...
@@ -12,7 +12,7 @@ function [success, gazeFull, timestamp] = estimateGazeFull(trackerHandler)
     SUCCESS_CODE = 0;
     
     try
-        pt = single(zeros(1, 11));
+        pt = single(zeros(1, 38));
         ts = int64(0);
         
         ptPtr = libpointer('singlePtr', pt);

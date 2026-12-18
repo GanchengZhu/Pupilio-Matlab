@@ -34,6 +34,8 @@ extern "C" {
 
 // ---- Version ----
 PUPILIO_DLL_API const char* pupil_io_get_version();
+PUPILIO_DLL_API const char* get_version();
+PUPILIO_DLL_API const char* pupil_io_get_last_error();
 
 // ---- Configuration ----
 PUPILIO_DLL_API int pupil_io_set_eye_mode(int mode);
@@ -57,6 +59,11 @@ PUPILIO_DLL_API int pupil_io_face_pos(float* eyepos);
 
 // ---- Calibration ----
 PUPILIO_DLL_API int pupil_io_cali(int cali_point_id);
+PUPILIO_DLL_API int pupil_io_get_cali_param_size();
+PUPILIO_DLL_API int pupil_io_get_cali_param(unsigned char* buf, int* buf_size);
+PUPILIO_DLL_API int pupil_io_set_cali_param(const unsigned char* buf, int buf_size);
+PUPILIO_DLL_API int pupil_io_save_cali_param(const char* file_path);
+PUPILIO_DLL_API int pupil_io_load_cali_param(const char* file_path);
 
 // ---- Gaze Estimation ----
 PUPILIO_DLL_API int pupil_io_est(float* pt, long long* timeStamp);
