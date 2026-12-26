@@ -126,6 +126,7 @@ config.look_ahead      = 2;       % heuristic filter window (0-4)
 config.active_eye      = 0;       % 0 = binocular, -1 = left only, 1 = right only
 config.sampling_rate   = 400;     % 200 or 400 Hz; auto-falls back to 200 if unsupported
 config.face_previewing = true;    % show live face preview during calibration
+config.manual_calibration = false;% true = EyeLink-style manual calibration (Space/Enter accept, BackSpace cancel/prev)
 config.simulation_mode = false;   % true = use DummyPupilioET.dll without hardware
 config.cali_param_path = '';      % optional saved cali.bin path (DeepGaze 2.4.7+)
 config.lang            = 'en-US'; % UI language (en-US, zh-CN, zh-HK, fr-FR, es-ES, jp-JP, ko-KR)
@@ -155,6 +156,7 @@ config.lang            = 'en-US'; % UI language (en-US, zh-CN, zh-HK, fr-FR, es-
 | `active_eye` | `int32` | `0` | `0` = binocular, `-1` = left only, `1` = right only. |
 | `enable_kappa_verification` | `logical` | `true` | Enable kappa-angle verification after calibration. |
 | `face_previewing` | `logical` | `true` | Show live camera preview during calibration. |
+| `manual_calibration` | `logical` | `false` | EyeLink-style manual calibration (`Space`/`Enter` accepts target, `BackSpace` cancels or steps back). Overridable per call via `cali.draw(validate, bg_color, skip_pos_adjust, manual)`. |
 | `simulation_mode` | `logical` | `false` | Load `DummyPupilioET.dll` for hardware-free simulation and testing. |
 | `cali_param_path` | `char` | `''` | Optional path to a saved calibration parameter file (`cali.bin`) loaded during `initializeTracker`. |
 | `lang` | `char` | `'zh-CN'` | UI language. See list below. |

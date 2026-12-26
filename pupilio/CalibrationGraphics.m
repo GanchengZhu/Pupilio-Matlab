@@ -47,11 +47,17 @@ classdef CalibrationGraphics < handle
         SCALE_Y = 10.0;
         BEST_RANGE_R = 80.0;
         BOUNDARY_R = 320.0;
-        K_Z_RADIUS = 1.0;
+        K_Z_RADIUS = 0.5;
         MIN_FACE_R = 10.0;
-        Z_OPTIMAL_BASE = -500.0;
-        Z_SAFE_MIN = -600.0;
-        Z_SAFE_MAX = -400.0;
+        Z_OPTIMAL_BASE = -600.0;
+        Z_SAFE_MIN = -700.0;
+        Z_SAFE_MAX = -500.0;
+        DIST_BAR_MIN_CM = 30.0;
+        DIST_BAR_MAX_CM = 90.0;
+        DIST_OPTIMAL_MIN_CM = 50.0;
+        DIST_OPTIMAL_MAX_CM = 70.0;
+        DIST_CAUTION_MARGIN_CM = 8.0;
+        DIST_SMOOTH_ALPHA = 0.25;
         LINE_THICK_BOUND = 6;
         LINE_THICK_BEST = 3;
 
@@ -160,6 +166,14 @@ classdef CalibrationGraphics < handle
         % Set when ESC is pressed during the routine so the post-loop handler
         % can switch the tracker to no-calibration mode and re-enter.
         abort_with_fallback = false;
+
+        % Manual calibration (EyeLink-style) runtime state
+        manual = false;
+        manual_collecting = false;
+        calibration_completed_points = [];
+
+        % Smoothed face-to-screen distance (cm) for the bottom distance gauge
+        smoothed_distance_cm = NaN;
     end
 
     methods
@@ -377,6 +391,35 @@ classdef CalibrationGraphics < handle
             obj.no_cali_mode = false;
             obj.skip_pos_adjust = false;
             obj.abort_with_fallback = false;
+            obj.manual = false;
+            obj.manual_collecting = false;
+            obj.calibration_completed_points = [];
+            obj.smoothed_distance_cm = NaN;
+        end
+
+        function next_idx = select_next_calibration_point(obj, n_cali_pts)
+            %SELECT_NEXT_CALIBRATION_POINT Return next 0-based calibration point index, or -1 if done.
+            if ~obj.manual
+                if obj.calibration_point_index + 1 < n_cali_pts
+                    next_idx = obj.calibration_point_index + 1;
+                else
+                    next_idx = -1;
+                end
+                return;
+            end
+            for idx = (obj.calibration_point_index + 1):(n_cali_pts - 1)
+                if ~ismember(idx, obj.calibration_completed_points)
+                    next_idx = idx;
+                    return;
+                end
+            end
+            for idx = 0:(obj.calibration_point_index - 1)
+                if ~ismember(idx, obj.calibration_completed_points)
+                    next_idx = idx;
+                    return;
+                end
+            end
+            next_idx = -1;
         end
 
         function tf = isNoCaliMode(obj)
@@ -405,7 +448,7 @@ classdef CalibrationGraphics < handle
             if hands_free
                 obj.draw_hands_free(false, bg_color, true);
             else
-                obj.draw(false, bg_color, true);
+                obj.draw(false, bg_color, true, false);
             end
         end
 
@@ -557,7 +600,13 @@ classdef CalibrationGraphics < handle
                  px + width / 2.0, py + height / 2.0]);
         end
 
-        function draw(obj, validate, bg_color, skip_pos_adjust)
+        function draw(obj, validate, bg_color, skip_pos_adjust, manual)
+            %DRAW Run the interactive calibration routine.
+            %   cali.draw(validate, bg_color, skip_pos_adjust, manual)
+            %   When `manual` is omitted or empty, falls back to
+            %   `config.manual_calibration` without mutating config.
+            %   When `manual` is provided, it overrides `config.manual_calibration`
+            %   for this call only.
             if nargin < 2 || isempty(validate)
                 validate = false;
             end
@@ -567,9 +616,15 @@ classdef CalibrationGraphics < handle
             if nargin < 4 || isempty(skip_pos_adjust)
                 skip_pos_adjust = false;
             end
+            if nargin < 5 || isempty(manual)
+                effective_manual = logical(obj.config.manual_calibration);
+            else
+                effective_manual = logical(manual);
+            end
 
             obj.bg_color = bg_color;
             obj.initialize_variables();
+            obj.manual = effective_manual;
             obj.no_cali_mode = obj.isNoCaliMode();
             obj.skip_pos_adjust = skip_pos_adjust;
             obj.need_validation = validate && ~obj.no_cali_mode;
@@ -586,6 +641,12 @@ classdef CalibrationGraphics < handle
             obj.ensure_previewer_started();
             trackerCalibrationInit(obj.tracker);
 
+            try
+                backspaceKey = KbName('BackSpace');
+            catch
+                backspaceKey = [];
+            end
+
             targetIFI = 1 / 60;
             obj.waitframes = max(1, round(targetIFI / obj.ifi));
             obj.vbl = Screen('Flip', obj.window);
@@ -593,11 +654,15 @@ classdef CalibrationGraphics < handle
             try
                 while ~obj.exit
                     user_response_continue = false;
+                    user_response_previous = false;
                     user_response_recali = false;
 
                     [keyIsDown, ~, keyCode] = KbCheck;
                     if keyIsDown
                         user_response_continue = keyCode(KbName('Return')) || keyCode(KbName('space'));
+                        if ~isempty(backspaceKey)
+                            user_response_previous = any(keyCode(backspaceKey));
+                        end
                         user_response_recali = keyCode(KbName('r'));
 
                         if keyCode(KbName('ESCAPE'))
@@ -625,6 +690,9 @@ classdef CalibrationGraphics < handle
                             obj.calibration_preparing = false;
                             obj.phase_calibration = true;
 
+                        elseif obj.phase_calibration && obj.manual && ~obj.no_cali_mode && ~obj.manual_collecting
+                            obj.manual_collecting = true;
+
                         elseif obj.validation_preparing
                             obj.phase_validation = true;
                             obj.validation_preparing = false;
@@ -632,10 +700,18 @@ classdef CalibrationGraphics < handle
                         elseif obj.phase_validation && obj.drawing_validation_result
                             obj.phase_validation = false;
                         end
+                    elseif user_response_previous && obj.phase_calibration && obj.manual && ~obj.no_cali_mode
+                        if obj.manual_collecting
+                            obj.manual_collecting = false;
+                            obj.calibration_timer = 0;
+                        elseif obj.calibration_point_index > 0
+                            obj.calibration_point_index = obj.calibration_point_index - 1;
+                            obj.calibration_timer = 0;
+                        end
                     elseif user_response_recali && obj.drawing_validation_result
                         obj.phase_validation = false;
                         obj.drawing_validation_result = false;
-                        obj.draw(obj.need_validation, bg_color);
+                        obj.draw(obj.need_validation, bg_color, false, obj.manual);
                         return;
                     end
 
@@ -677,6 +753,10 @@ classdef CalibrationGraphics < handle
         end
 
         function draw_hands_free(obj, validate, bg_color, skip_pos_adjust)
+            if logical(obj.config.manual_calibration)
+                error('CalibrationGraphics:invalidMode', ...
+                    'Cannot enable both draw_hands_free and config.manual_calibration.');
+            end
             if nargin < 2 || isempty(validate)
                 validate = false;
             end
@@ -767,14 +847,28 @@ classdef CalibrationGraphics < handle
             end
 
             time_elapsed = GetSecs - obj.calibration_timer;
-            status = getCalibrationStatus(obj.tracker, obj.calibration_point_index);
             n_cali_pts = size(obj.calibration_points, 1);
+
+            if obj.manual && ~obj.no_cali_mode && ~obj.manual_collecting
+                if obj.calibration_point_index < n_cali_pts
+                    point = double(obj.calibration_points(obj.calibration_point_index + 1, :));
+                    obj.draw_animation([point(1), point(2)], time_elapsed);
+                end
+                return;
+            end
+
+            status = getCalibrationStatus(obj.tracker, obj.calibration_point_index);
 
             if status == ET_ReturnCode.ET_CALI_CONTINUE
                 % Continue fixating current point
 
             elseif status == ET_ReturnCode.ET_CALI_NEXT_POINT
-                if obj.calibration_point_index + 1 >= n_cali_pts
+                if ~ismember(obj.calibration_point_index, obj.calibration_completed_points)
+                    obj.calibration_completed_points(end + 1) = obj.calibration_point_index;
+                end
+                obj.manual_collecting = false;
+                next_idx = obj.select_next_calibration_point(n_cali_pts);
+                if next_idx < 0
                     obj.phase_calibration = false;
                     obj.validation_preparing = false;
                     if obj.need_validation && ~obj.hands_free
@@ -789,11 +883,12 @@ classdef CalibrationGraphics < handle
                     end
                     return;
                 else
-                    obj.calibration_point_index = obj.calibration_point_index + 1;
+                    obj.calibration_point_index = next_idx;
                     obj.calibration_timer = 0;
                 end
 
             elseif status == ET_ReturnCode.ET_SUCCESS
+                obj.manual_collecting = false;
                 obj.phase_calibration = false;
                 obj.validation_preparing = false;
                 if obj.need_validation && ~obj.hands_free
@@ -806,6 +901,9 @@ classdef CalibrationGraphics < handle
                     obj.graphics_finished = true;
                 end
                 return;
+
+            elseif status == ET_ReturnCode.ET_FAILED
+                obj.manual_collecting = false;
             end
 
             if obj.calibration_point_index < n_cali_pts
@@ -847,6 +945,8 @@ classdef CalibrationGraphics < handle
                     obj.config.instruction_head_center, ...
                     obj.SCREEN_CENTER_X, ...
                     obj.SCREEN_CENTER_Y + obj.BEST_RANGE_R + 20);
+
+                obj.draw_distance_bar(NaN, false);
 
                 if obj.hands_free
                     obj.hands_free_adjust_head_start_timestamp = 0;
@@ -919,6 +1019,8 @@ classdef CalibrationGraphics < handle
                 text_y = face_px_y + face_radius + 20;
                 obj.draw_text_centered_at(instruction_text, face_px_x, text_y);
             end
+
+            obj.draw_distance_bar(face_mm_z, true);
 
             if obj.hands_free
                 in_zone = (obj.Z_SAFE_MIN <= face_mm_z && face_mm_z <= obj.Z_SAFE_MAX && ...
@@ -1233,6 +1335,294 @@ classdef CalibrationGraphics < handle
                 Screen('Close', tex);
             catch
             end
+        end
+
+        function [titleTxt, optimalTxt, closeTxt, farTxt, noFaceTxt] = get_distance_bar_labels(obj)
+            lang = lower(char(obj.config.lang));
+            if any(strcmp(lang, {'zh', 'zh-cn', 'zh-sg'}))
+                titleTxt = '屏幕距离';
+                optimalTxt = '距离合适';
+                closeTxt = '距离过近 · 请后移';
+                farTxt = '距离过远 · 请靠近';
+                noFaceTxt = '未检测到人脸';
+            elseif any(strcmp(lang, {'zh-tw', 'zh-hk', 'zh-mo'}))
+                titleTxt = '螢幕距離';
+                optimalTxt = '距離合適';
+                closeTxt = '距離過近 · 請後移';
+                farTxt = '距離過遠 · 請靠近';
+                noFaceTxt = '未檢測到人臉';
+            elseif startsWith(lang, 'jp') || startsWith(lang, 'ja')
+                titleTxt = '画面距離';
+                optimalTxt = '距離適切';
+                closeTxt = '近すぎます';
+                farTxt = '遠すぎます';
+                noFaceTxt = '顔未検出';
+            elseif startsWith(lang, 'ko')
+                titleTxt = '화면 거리';
+                optimalTxt = '적정 거리';
+                closeTxt = '너무 가까움';
+                farTxt = '너무 멂';
+                noFaceTxt = '얼굴 미감지';
+            elseif startsWith(lang, 'fr')
+                titleTxt = 'Distance écran';
+                optimalTxt = 'Optimale';
+                closeTxt = 'Trop proche';
+                farTxt = 'Trop loin';
+                noFaceTxt = 'Aucun visage';
+            elseif startsWith(lang, 'es')
+                titleTxt = 'Distancia';
+                optimalTxt = 'Óptima';
+                closeTxt = 'Muy cerca';
+                farTxt = 'Muy lejos';
+                noFaceTxt = 'Sin rostro';
+            else
+                titleTxt = 'Screen Distance';
+                optimalTxt = 'Optimal';
+                closeTxt = 'Too Close';
+                farTxt = 'Too Far';
+                noFaceTxt = 'No Face';
+            end
+        end
+
+        function draw_rounded_rect_filled(obj, x, y, w, h, radius, color)
+            %DRAW_ROUNDED_RECT_FILLED Draw a smooth convex rounded rectangle via PTB FillPoly.
+            w = double(w);
+            h = double(h);
+            if w <= 0 || h <= 0
+                return;
+            end
+            x = double(x);
+            y = double(y);
+            r = max(0.0, min([double(radius), w / 2.0, h / 2.0]));
+            if r < 0.5
+                Screen('FillRect', obj.window, double(color), [x, y, x + w, y + h]);
+                return;
+            end
+            steps = 8;
+            a1 = linspace(-pi / 2.0, 0.0, steps + 1);
+            a2 = linspace(0.0, pi / 2.0, steps + 1);
+            a3 = linspace(pi / 2.0, pi, steps + 1);
+            a4 = linspace(pi, 1.5 * pi, steps + 1);
+            px = [ ...
+                (x + w - r) + r * cos(a1), ...
+                (x + w - r) + r * cos(a2), ...
+                (x + r) + r * cos(a3), ...
+                (x + r) + r * cos(a4)];
+            py = [ ...
+                (y + r) + r * sin(a1), ...
+                (y + h - r) + r * sin(a2), ...
+                (y + h - r) + r * sin(a3), ...
+                (y + r) + r * sin(a4)];
+            Screen('FillPoly', obj.window, double(color), [px(:), py(:)], 1);
+        end
+
+        function draw_distance_label(obj, txt, fontSize, color, rect, alignMode)
+            Screen('TextSize', obj.window, double(fontSize));
+            winBox = double([rect(1), rect(2), rect(1) + rect(3), rect(2) + rect(4)]);
+            if strcmp(alignMode, 'left')
+                DrawFormattedText(obj.window, char(txt), winBox(1), 'center', double(color), [], [], [], [], [], winBox);
+            elseif strcmp(alignMode, 'right')
+                DrawFormattedText(obj.window, char(txt), 'right', 'center', double(color), [], [], [], [], [], winBox);
+            else
+                DrawFormattedText(obj.window, char(txt), 'center', 'center', double(color), [], [], [], [], [], winBox);
+            end
+            Screen('TextSize', obj.window, obj.font_size);
+        end
+
+        function draw_distance_bar(obj, face_mm_z, has_face)
+            %DRAW_DISTANCE_BAR Render a polished floating face-distance gauge (50-70 cm optimal).
+            [titleTxt, optimalTxt, closeTxt, farTxt, noFaceTxt] = obj.get_distance_bar_labels();
+
+            bg = double(obj.bg_color);
+            if numel(bg) == 1
+                bg = [bg, bg, bg];
+            end
+            lum = 0.299 * bg(1) + 0.587 * bg(2) + 0.114 * bg(3);
+            isDark = lum < 120.0;
+
+            if has_face && isfinite(face_mm_z) && face_mm_z ~= 0
+                raw_cm = abs(double(face_mm_z)) / 10.0;
+                if isnan(obj.smoothed_distance_cm)
+                    obj.smoothed_distance_cm = raw_cm;
+                else
+                    obj.smoothed_distance_cm = obj.DIST_SMOOTH_ALPHA * raw_cm + ...
+                        (1.0 - obj.DIST_SMOOTH_ALPHA) * obj.smoothed_distance_cm;
+                end
+                dist_cm = obj.smoothed_distance_cm;
+                hasValid = true;
+            else
+                obj.smoothed_distance_cm = NaN;
+                dist_cm = NaN;
+                hasValid = false;
+            end
+
+            if isDark
+                cardBg = [30, 41, 59];
+                cardBorder = [51, 65, 85];
+                shadowNear = [0, 0, 0, 75];
+                shadowFar = [0, 0, 0, 40];
+                trackBg = [51, 65, 85];
+                safeZoneBg = [6, 95, 70];
+                safeZoneCore = [16, 185, 129, 195];
+                safeTickColor = [52, 211, 153];
+                primaryText = [248, 250, 252];
+                mutedText = [148, 163, 184];
+                optimalTickText = [52, 211, 153];
+            else
+                if lum > 235.0
+                    cardBg = [248, 250, 252];
+                else
+                    cardBg = [255, 255, 255];
+                end
+                cardBorder = [226, 232, 240];
+                shadowNear = [15, 23, 42, 18];
+                shadowFar = [15, 23, 42, 10];
+                trackBg = [226, 232, 240];
+                safeZoneBg = [167, 243, 208];
+                safeZoneCore = [16, 185, 129, 170];
+                safeTickColor = [16, 185, 129];
+                primaryText = [15, 23, 42];
+                mutedText = [100, 116, 139];
+                optimalTickText = [5, 150, 105];
+            end
+
+            if ~hasValid
+                accent = [148, 163, 184];
+                if isDark
+                    badgeBg = [51, 65, 85];
+                    badgeFg = [203, 213, 225];
+                else
+                    badgeBg = [241, 245, 249];
+                    badgeFg = [100, 116, 139];
+                end
+                valueColor = [148, 163, 184];
+                statusTxt = noFaceTxt;
+                valueTxt = '-- cm';
+            elseif dist_cm >= obj.DIST_OPTIMAL_MIN_CM && dist_cm <= obj.DIST_OPTIMAL_MAX_CM
+                accent = [16, 185, 129];
+                if isDark
+                    badgeBg = [6, 78, 59];
+                    badgeFg = [110, 231, 183];
+                else
+                    badgeBg = [209, 250, 229];
+                    badgeFg = [4, 120, 87];
+                end
+                valueColor = primaryText;
+                statusTxt = optimalTxt;
+                valueTxt = sprintf('%.1f cm', dist_cm);
+            elseif (dist_cm >= obj.DIST_OPTIMAL_MIN_CM - obj.DIST_CAUTION_MARGIN_CM && dist_cm < obj.DIST_OPTIMAL_MIN_CM) || ...
+                   (dist_cm > obj.DIST_OPTIMAL_MAX_CM && dist_cm <= obj.DIST_OPTIMAL_MAX_CM + obj.DIST_CAUTION_MARGIN_CM)
+                accent = [245, 158, 11];
+                if isDark
+                    badgeBg = [120, 53, 15];
+                    badgeFg = [253, 230, 138];
+                    valueColor = [251, 191, 36];
+                else
+                    badgeBg = [254, 243, 199];
+                    badgeFg = [180, 83, 9];
+                    valueColor = [217, 119, 6];
+                end
+                if dist_cm < obj.DIST_OPTIMAL_MIN_CM
+                    statusTxt = closeTxt;
+                else
+                    statusTxt = farTxt;
+                end
+                valueTxt = sprintf('%.1f cm', dist_cm);
+            else
+                accent = [239, 68, 68];
+                if isDark
+                    badgeBg = [127, 29, 29];
+                    badgeFg = [252, 165, 165];
+                    valueColor = [248, 113, 113];
+                else
+                    badgeBg = [254, 226, 226];
+                    badgeFg = [185, 28, 28];
+                    valueColor = [220, 38, 38];
+                end
+                if dist_cm < obj.DIST_OPTIMAL_MIN_CM
+                    statusTxt = closeTxt;
+                else
+                    statusTxt = farTxt;
+                end
+                valueTxt = sprintf('%.1f cm', dist_cm);
+            end
+
+            winW = double(obj.config.screen_width_pix);
+            winH = double(obj.config.screen_height_pix);
+            cardW = min(640.0, max(440.0, round(winW * 0.40)));
+            cardH = 116.0;
+            cardX = round(winW / 2.0 - cardW / 2.0);
+            cardY = min(round(winH / 2.0 + obj.BOUNDARY_R + 28.0), winH - cardH - 22.0);
+            cardR = 18.0;
+
+            % Layered soft shadow + razor-sharp 1 px border + elevated card body
+            obj.draw_rounded_rect_filled(cardX - 1, cardY + 5, cardW + 2, cardH, cardR + 1, shadowFar);
+            obj.draw_rounded_rect_filled(cardX, cardY + 2, cardW, cardH, cardR, shadowNear);
+            obj.draw_rounded_rect_filled(cardX, cardY, cardW, cardH, cardR, cardBorder);
+            obj.draw_rounded_rect_filled(cardX + 1, cardY + 1, cardW - 2, cardH - 2, cardR - 1, cardBg);
+
+            padX = 26.0;
+            % Header row
+            dotX = cardX + padX + 6.0;
+            dotY = cardY + 28.0;
+            if hasValid
+                Screen('FillOval', obj.window, double([accent, 48]), obj.oval_rect(dotX, dotY, 9.0));
+            end
+            Screen('FillOval', obj.window, double(accent), obj.oval_rect(dotX, dotY, 5.0));
+            obj.draw_distance_label(titleTxt, 17, primaryText, [cardX + padX + 20.0, cardY + 14.0, 175.0, 28.0], 'left');
+
+            badgeW = min(192.0, max(136.0, round(cardW * 0.29)));
+            badgeH = 26.0;
+            badgeX = cardX + round((cardW - badgeW) / 2.0);
+            badgeY = cardY + 15.0;
+            obj.draw_rounded_rect_filled(badgeX, badgeY, badgeW, badgeH, 13.0, badgeBg);
+            obj.draw_distance_label(statusTxt, 14, badgeFg, [badgeX, badgeY, badgeW, badgeH], 'center');
+
+            obj.draw_distance_label(valueTxt, 23, valueColor, [cardX + cardW - padX - 138.0, cardY + 12.0, 138.0, 32.0], 'right');
+
+            % Track rail + centered 50-70 cm emerald target band
+            trackX = cardX + padX;
+            trackW = cardW - 2.0 * padX;
+            trackY = cardY + 58.0;
+            trackH = 14.0;
+            trackCY = trackY + trackH / 2.0;
+            spanCM = obj.DIST_BAR_MAX_CM - obj.DIST_BAR_MIN_CM;
+
+            obj.draw_rounded_rect_filled(trackX, trackY, trackW, trackH, trackH / 2.0, trackBg);
+
+            optX0 = trackX + round(trackW * (obj.DIST_OPTIMAL_MIN_CM - obj.DIST_BAR_MIN_CM) / spanCM);
+            optX1 = trackX + round(trackW * (obj.DIST_OPTIMAL_MAX_CM - obj.DIST_BAR_MIN_CM) / spanCM);
+            optW = max(8.0, optX1 - optX0);
+            optMidX = round((optX0 + optX1) / 2.0);
+
+            obj.draw_rounded_rect_filled(optX0, trackY, optW, trackH, 2.0, safeZoneBg);
+            obj.draw_rounded_rect_filled(optX0 + 1, trackY + 2, max(4.0, optW - 2.0), trackH - 4.0, 2.0, safeZoneCore);
+
+            % Precision 50 cm / 70 cm boundary ticks + subtle 60 cm centre notch
+            Screen('DrawLine', obj.window, double(safeTickColor), optX0, trackY - 4, optX0, trackY + trackH + 4, 2);
+            Screen('DrawLine', obj.window, double(safeTickColor), optX1, trackY - 4, optX1, trackY + trackH + 4, 2);
+            Screen('DrawLine', obj.window, [255, 255, 255, 200], optMidX, trackY + 3, optMidX, trackY + trackH - 3, 1);
+
+            % Active multi-layer glowing thumb knob
+            if hasValid
+                clamped = max(obj.DIST_BAR_MIN_CM, min(obj.DIST_BAR_MAX_CM, dist_cm));
+                ratio = (clamped - obj.DIST_BAR_MIN_CM) / spanCM;
+                thumbX = trackX + round(ratio * trackW);
+                Screen('FillOval', obj.window, double([accent, 72]), obj.oval_rect(thumbX, trackCY, 15.0));
+                Screen('FillOval', obj.window, [15, 23, 42, 46], obj.oval_rect(thumbX, trackCY + 1.0, 11.0));
+                Screen('FillOval', obj.window, [255, 255, 255], obj.oval_rect(thumbX, trackCY, 11.0));
+                Screen('FillOval', obj.window, double(accent), obj.oval_rect(thumbX, trackCY, 8.0));
+                Screen('FillOval', obj.window, [255, 255, 255], obj.oval_rect(thumbX, trackCY, 3.0));
+            end
+
+            % Precision ruler ticks (30, 50, 60, 70, 90 cm)
+            tickY = cardY + 84.0;
+            tickH = 20.0;
+            obj.draw_distance_label('30 cm', 13, mutedText, [trackX, tickY, 64.0, tickH], 'left');
+            obj.draw_distance_label('50 cm', 13, optimalTickText, [optX0 - 32.0, tickY, 64.0, tickH], 'center');
+            obj.draw_distance_label('60 cm', 13, mutedText, [optMidX - 32.0, tickY, 64.0, tickH], 'center');
+            obj.draw_distance_label('70 cm', 13, optimalTickText, [optX1 - 32.0, tickY, 64.0, tickH], 'center');
+            obj.draw_distance_label('90 cm', 13, mutedText, [trackX + trackW - 64.0, tickY, 64.0, tickH], 'right');
         end
 
         function draw_text_centered_at(obj, text, cx, cy)

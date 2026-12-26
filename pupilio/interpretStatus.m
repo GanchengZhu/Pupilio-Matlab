@@ -52,6 +52,10 @@ function msg = interpretStatus(code)
             msg = 'Error: Invalid file or directory path (PUPILIO_ET_INVALID_PATH)';
         case 4
             msg = 'Error: Invalid parameter (PUPILIO_ET_INVALID_PARAM)';
+        case 5
+            msg = 'Error: No completed calibration model available (PUPILIO_ET_NOT_CALIBRATED)';
+        case 6
+            msg = 'Error: Calibration data failed validation (PUPILIO_ET_BAD_CALI_DATA)';
         case 8
             msg = 'Notice: State or mode already set (PUPILIO_ET_ALREADY_SET)';
         case 9

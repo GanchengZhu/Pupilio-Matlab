@@ -59,6 +59,7 @@ classdef DefaultConfig < handle
 
         % Calibration settings
         cali_mode int32 {mustBeMember(cali_mode,[0, 2, 5, 9])} = 2  % 0 = skip calibration; 2, 5 or 9 point
+        manual_calibration logical = false  % EyeLink-style manual calibration (Space/Enter to accept, BackSpace to cancel/step back)
         cali_target_img_maximum_size int32 {mustBeInRange(cali_target_img_maximum_size,20,100)} = 60
         cali_target_img_minimum_size int32 {mustBeInRange(cali_target_img_minimum_size,10,50)} = 30
         cali_target_animation_frequency int32 {mustBePositive} = 2  % Hz
@@ -152,6 +153,11 @@ classdef DefaultConfig < handle
             % Refresh count-bearing strings so the instruction text
             % reflects the newly selected calibration mode.
             obj = obj.setLocalization(obj.lang);
+        end
+
+        function obj = set.manual_calibration(obj, value)
+            validateattributes(value, {'logical'}, {'scalar'});
+            obj.manual_calibration = value;
         end
 
         function obj = set.enable_kappa_verification(obj, value)

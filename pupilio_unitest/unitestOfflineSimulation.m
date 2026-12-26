@@ -16,12 +16,20 @@ function unitestOfflineSimulation()
     cfg.cali_mode = 5;
     cfg.cali_mode = 2;
     cfg.simulation_mode = true;
+    assert(~cfg.manual_calibration, 'manual_calibration should default to false');
+    cfg.manual_calibration = true;
+    assert(cfg.manual_calibration);
+    cfg.manual_calibration = false;
 
     assert(CalibrationMode.fromInteger(9) == CalibrationMode.NINE_POINTS);
     assert(CalibrationMode.NINE_POINTS.isStandardMode());
     assert(~CalibrationMode.NO_CALI.isStandardMode());
+    assert(int32(ET_ReturnCode.ET_NOT_CALIBRATED) == 5);
+    assert(int32(ET_ReturnCode.ET_BAD_CALI_DATA) == 6);
     assert(int32(ET_ReturnCode.ET_EXCEPTION) == 10);
     assert(~isempty(interpretStatus(0)));
+    assert(~isempty(interpretStatus(5)));
+    assert(~isempty(interpretStatus(6)));
     assert(~isempty(interpretStatus(9)));
 
     % 2. Calculator double-precision check (no int32 truncation)
@@ -60,6 +68,23 @@ function unitestOfflineSimulation()
         end
         [recalOk, recalStatus] = trackerCalibrationInit(tracker);
         assert(recalOk && recalStatus == 0, 'trackerCalibrationInit returned false on success');
+
+        % 4b. Arbitrary-order calibration via DummyPupilioET.dll (point 1 -> point 0)
+        [tracker, ~] = setCalibrationMode(tracker, 2);
+        [recalOk, ~] = trackerCalibrationInit(tracker);
+        assert(recalOk);
+        for k = 1:99
+            assert(getCalibrationStatus(tracker, 1) == int32(ET_ReturnCode.ET_CALI_CONTINUE));
+        end
+        assert(getCalibrationStatus(tracker, 1) == int32(ET_ReturnCode.ET_CALI_NEXT_POINT));
+        % Repeating already-completed point must not resample
+        assert(getCalibrationStatus(tracker, 1) == int32(ET_ReturnCode.ET_CALI_NEXT_POINT));
+        for k = 1:99
+            assert(getCalibrationStatus(tracker, 0) == int32(ET_ReturnCode.ET_CALI_CONTINUE));
+        end
+        assert(getCalibrationStatus(tracker, 0) == int32(ET_ReturnCode.ET_SUCCESS));
+        [recalOk, ~] = trackerCalibrationInit(tracker);
+        assert(recalOk);
 
         % 5. DeepGaze 2.4.7+ calibration persistence
         caliBin = fullfile(tmpDir, 'cali_test.bin');

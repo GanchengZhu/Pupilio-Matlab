@@ -46,6 +46,8 @@ classdef ET_ReturnCode < int32
         ET_CALI_NEXT_POINT (2)  % Calibration ongoing, switch to next calibration point
         ET_INVALID_PATH    (3)  % Invalid file or directory path
         ET_INVALID_PARAM   (4)  % Invalid or out-of-range parameter
+        ET_NOT_CALIBRATED  (5)  % No completed calibration model available to export
+        ET_BAD_CALI_DATA   (6)  % Imported calibration data failed validation
         ET_ALREADY_SET     (8)  % State or mode already configured
         ET_FAILED          (9)  % Operation failed
         ET_EXCEPTION      (10)  % Unhandled exception inside native library
